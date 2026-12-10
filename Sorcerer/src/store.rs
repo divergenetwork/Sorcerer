@@ -27,8 +27,6 @@
 //!    what is installed are replaced in one transaction: both as they
 //!    were, or both as they are now.
 
-#![allow(dead_code)] // Until the tools are here.
-
 use std::path::Path;
 
 use diverge_sdk::container_proxy::inside::{Client, Scope};

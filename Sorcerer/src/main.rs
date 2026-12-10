@@ -22,7 +22,11 @@
 
 mod arguments;
 mod mcp;
+mod packages;
+mod page;
+mod pip;
 mod register;
+mod requirement;
 mod state;
 mod store;
 

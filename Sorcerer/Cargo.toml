@@ -29,4 +29,6 @@ sqlx = { workspace = true }
 sha2 = { version = "=0.11.1" }
 # `fs` and `io-util`: a wheel is read from its file and written to it
 # a piece at a time.
-tokio = { workspace = true, features = ["fs", "io-util"] }
+# `process`: pip is run. `time`: the start waits a moment for the
+# proxy.
+tokio = { workspace = true, features = ["fs", "io-util", "process", "time"] }

@@ -31,13 +31,15 @@ fn permissions() -> Vec<Grant> {
 /// 2. A second registration is `409`, whatever it carries.
 /// 3. Otherwise `200`, with [`permissions`]. A tool declares no
 ///    dependencies.
-pub async fn register(State(_state): State<Shared>, Json(request): Json<Request>) -> Result<(StatusCode, Json<Response>), (StatusCode, Json<Value>)> {
+pub async fn register(State(state): State<Shared>, Json(request): Json<Request>) -> Result<(StatusCode, Json<Response>), (StatusCode, Json<Value>)> {
     // Rule 1.
     let arguments = serde_json::from_value::<Arguments>(request.arguments.clone()).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error.to_string() }))))?;
     // Rule 2.
     if REGISTERED.set((request, arguments)).is_err() {
         return Err((StatusCode::CONFLICT, Json(json!({ "kind": "registered", "error": "already registered, and it never changes" }))));
     }
+    // What this instance has is unpacked from here on.
+    crate::state::begin(&state);
     // Rule 3.
     Ok((StatusCode::OK, Json(Response { dependencies: Vec::new(), permissions: permissions() })))
 }
