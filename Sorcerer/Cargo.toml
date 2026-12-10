@@ -22,4 +22,11 @@ rmcp = { workspace = true }
 schemars = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tokio = { workspace = true }
+# The tool's two databases, through the proxy's loopback pgwire: no
+# TLS, since the proxy is beside the program.
+sqlx = { workspace = true }
+# A wheel is kept by the hash of its bytes, and checked against it.
+sha2 = { version = "=0.11.1" }
+# `fs` and `io-util`: a wheel is read from its file and written to it
+# a piece at a time.
+tokio = { workspace = true, features = ["fs", "io-util"] }

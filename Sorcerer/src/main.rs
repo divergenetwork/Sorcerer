@@ -24,6 +24,7 @@ mod arguments;
 mod mcp;
 mod register;
 mod state;
+mod store;
 
 use std::io::Write as _;
 use std::sync::Arc;
