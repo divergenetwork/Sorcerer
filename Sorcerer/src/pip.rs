@@ -85,6 +85,12 @@ impl Paths {
         python_of(&self.environment())
     }
 
+    /// The agent's files: the one folder a script writes in. See
+    /// [`files`](crate::files).
+    pub fn files(&self) -> PathBuf {
+        self.home.join("files")
+    }
+
     /// The shadow: what pip is told to work on. Rule 6.
     pub fn shadow(&self) -> PathBuf {
         self.home.join("shadow")

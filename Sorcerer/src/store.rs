@@ -1,4 +1,6 @@
-//! What is kept of the packages, in the tool's two databases.
+//! What is kept, in the tool's two databases: the packages, and the
+//! agent's files, which [`files`](crate::files) keeps in the tables
+//! made here.
 //!
 //! The proxy beside the program serves it Postgres on the loopback, in
 //! three scopes. Two are used here:
@@ -61,6 +63,17 @@ pub const REQUESTED: &str = "create table if not exists requested (name text pri
 /// What is installed in the instance: rules 4 and 5. `requires` is
 /// what the package says it requires, as its metadata writes it.
 pub const INSTALLED: &str = "create table if not exists installed (name text primary key, shown text not null, version text not null, sha256 text not null, filename text not null, requires text[] not null)";
+
+/// The agent's files, each by its path within the folder: a
+/// `directory`, a `file` of the bytes `sha256` names, or a `link` to
+/// `target`. See [`files`](crate::files).
+pub const FILES: &str = "create table if not exists files (path text primary key, kind text not null, sha256 text, target text, mode bigint not null)";
+
+/// The bytes of the agent's files, each once, by their SHA-256.
+pub const FILE_CONTENTS: &str = "create table if not exists file_contents (sha256 text primary key, bytes bigint not null, pieces integer not null)";
+
+/// Those bytes' pieces, in order, which go with them.
+pub const FILE_PIECES: &str = "create table if not exists file_pieces (sha256 text not null references file_contents (sha256) on delete cascade, part integer not null, data bytea not null, primary key (sha256, part))";
 
 /// One package that is installed, as it is kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -131,9 +144,9 @@ impl Store {
         pool(&self.image, client.postgres_url(Scope::Image), &[WHEELS, PIECES, UNCOMPRESSED]).await
     }
 
-    /// This instance's database: what it has.
+    /// This instance's database: what it has, and its agent's files.
     pub async fn instance(&self, client: &Client) -> Result<&PgPool, String> {
-        pool(&self.instance, client.postgres_url(Scope::Instance), &[REQUESTED, INSTALLED]).await
+        pool(&self.instance, client.postgres_url(Scope::Instance), &[REQUESTED, INSTALLED, FILES, FILE_CONTENTS, FILE_PIECES]).await
     }
 }
 
@@ -161,7 +174,7 @@ pub async fn digest(path: &Path) -> Result<(String, u64), String> {
 }
 
 /// `bytes`, in hexadecimal.
-fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

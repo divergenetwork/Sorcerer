@@ -2402,6 +2402,7 @@ version = "1.0.0"
 dependencies = [
  "axum",
  "diverge-sdk",
+ "libc",
  "rmcp",
  "schemars",
  "serde",

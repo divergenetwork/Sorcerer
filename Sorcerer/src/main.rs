@@ -24,6 +24,7 @@ mod agent;
 mod arguments;
 mod bridge;
 mod daemon;
+mod files;
 mod mcp;
 mod packages;
 mod page;

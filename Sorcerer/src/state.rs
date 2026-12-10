@@ -12,13 +12,18 @@
 //! 3. **The start begins the building, and every call that needs the
 //!    environment waits for it.** Nothing else is done outside of a
 //!    call, and nothing is done after a call answers.
+//! 4. **The agent's files are restored before they are used**, from
+//!    the instance's database, once in a container's life: the start
+//!    begins that too, and a call that needs them waits for it. See
+//!    [`files`](crate::files).
 
 use std::sync::Arc;
 
 use diverge_sdk::container_proxy::inside::Client;
-use tokio::sync::{Mutex, MutexGuard};
+use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard};
 
 use crate::daemon::Daemon;
+use crate::files::{self, Known};
 use crate::packages::{self, Work};
 use crate::pip::Paths;
 use crate::store::Store;
@@ -38,7 +43,14 @@ pub struct State {
     /// Whether the environment is what the database says: rules 1 and
     /// 2. Whoever holds it is the one operation at work.
     built: Mutex<bool>,
+    /// The agent's files, as this container last saw them: nothing
+    /// until they are restored. Rule 4.
+    files: Mutex<Option<Known>>,
 }
+
+/// The account a script runs as, by its user and its group: the
+/// image's `script`. The agent's files are its.
+pub const ACCOUNT: (u32, u32) = (61234, 61234);
 
 /// The state, shared.
 pub type Shared = Arc<State>;
@@ -74,6 +86,21 @@ impl State {
     }
 }
 
+impl State {
+    /// The agent's files, restored and held: rule 4. Whoever holds
+    /// them is the one that reads or saves the folder.
+    pub async fn files(&self) -> Result<MappedMutexGuard<'_, Known>, String> {
+        let mut files = self.files.lock().await;
+        if files.is_none() {
+            let instance = self.store.instance(&self.client).await?;
+            // The files are the account's wherever there are accounts.
+            let owner = cfg!(unix).then_some(ACCOUNT);
+            *files = Some(files::restore(instance, &self.paths.files(), owner).await.map_err(|why| format!("this agent's files could not be restored: {why}"))?);
+        }
+        Ok(MutexGuard::map(files, |files| files.get_or_insert_with(Known::default)))
+    }
+}
+
 /// Begin building the environment: rule 3. Called once the
 /// registration is answered, and a moment after, since the databases
 /// are not reached before it is.
@@ -84,5 +111,7 @@ pub fn begin(state: &Shared) {
         if let Ok((held, _)) = state.ready().await {
             held.left(true);
         }
+        // Rule 4.
+        let _ = state.files().await;
     });
 }
