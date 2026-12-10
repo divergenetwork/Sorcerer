@@ -1,0 +1,4 @@
+# Kept out of an image build's context: nothing here is copied by any
+# Containerfile, and `target` alone is gigabytes.
+**/target
+.git

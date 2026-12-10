@@ -1,0 +1,4 @@
+# Every text file is checked out with LF endings, on any machine. A
+# carriage return after the `---` of `.diverge/DIVERGE.md` makes the
+# document one Diverge does not accept.
+* text=auto eol=lf

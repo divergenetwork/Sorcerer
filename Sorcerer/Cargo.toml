@@ -1,0 +1,25 @@
+[package]
+name = "sorcerer"
+publish = false
+version = "1.0.0"
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "sorcerer"
+path = "src/main.rs"
+
+[dependencies]
+# The container's contract with the proxy beside it.
+diverge-sdk = { workspace = true }
+# The program's door: `/register`, and the MCP server at `/mcp`.
+axum = { workspace = true }
+rmcp = { workspace = true }
+# Each tool's parameters state their own JSON Schema; `--schema`
+# states the arguments'.
+schemars = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }

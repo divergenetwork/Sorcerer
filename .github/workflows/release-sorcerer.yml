@@ -1,0 +1,26 @@
+# Releases Sorcerer's image, `sorcerer`, to registry.diverge.network,
+# by hand: Actions, this workflow, Run workflow.
+#
+# Its version is the `version` of `Sorcerer/Cargo.toml`. It is tagged
+# with that and with `latest`. What it does is `release-image.yml`.
+
+name: release sorcerer
+
+on:
+  workflow_dispatch:
+
+# One release of this image at a time, and none cut short.
+concurrency:
+  group: release-sorcerer
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  id-token: write   # GitHub signs the run the token it publishes by
+
+jobs:
+  release:
+    uses: ./.github/workflows/release-image.yml
+    with:
+      image: sorcerer
+      folder: Sorcerer
