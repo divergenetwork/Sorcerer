@@ -2,7 +2,8 @@
 //! is answered.
 //!
 //! A script reaches the agent's tools through the library the image
-//! carries, `sorcerer`, in `python/sorcerer`. The library holds two
+//! carries, `sorcerer`, in `python/sorcerer`, which the image has at
+//! `/usr/local/lib/sorcerer`. The library holds two
 //! descriptors, one it writes requests to and one it reads answers
 //! from, and this is their other end.
 //!

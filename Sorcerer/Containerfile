@@ -41,6 +41,11 @@ RUN apk add --no-cache python3 py3-pip
 
 COPY --from=build /build/target/release/sorcerer /usr/local/bin/sorcerer
 
+# The library a script imports to use its agent's tools, `sorcerer`.
+# It is beside no package an agent installs: a script is run with this
+# folder on its path, before the environment's own.
+COPY Sorcerer/python/sorcerer /usr/local/lib/sorcerer/sorcerer
+
 # What the image says of itself: its type, its name, the schema of its
 # arguments, what it needs. Copied from the source, the same bytes on
 # every platform.

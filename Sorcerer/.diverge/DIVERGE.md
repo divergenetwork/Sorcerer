@@ -26,6 +26,10 @@ program. Source:
 installs what its programs will import, and that stays installed for
 it.
 
+The image already carries the library a program will use, `sorcerer`:
+see [the library](#the-library). No tool runs a program yet, so
+nothing uses it.
+
 Each agent has a Sorcerer of its own. The image's `scope` is
 `instance`: declared by an agent's image, it is that agent's alone,
 and so are its packages.
@@ -102,6 +106,49 @@ It takes none, and no credential.
   uninstalled ones required goes with them.
 - **It answers once that is kept.** `removed` is every package that was
   removed.
+
+## The library
+
+A program that Sorcerer runs will import `sorcerer`, and use the tools
+of the agent that ran it, by the names that agent sees them by:
+
+```python
+import sorcerer
+
+for tool in sorcerer.list_tools():
+    print(tool["name"])
+
+result = sorcerer.call_tool("memory_remember", {"text": "hello"})
+print(result.text, result.structured)
+
+for resource in sorcerer.list_resources():
+    for contents in sorcerer.read_resource(resource["uri"]):
+        print(contents.uri, contents.mime_type, len(contents.data))
+```
+
+| function | what it answers |
+|---|---|
+| `list_tools()` | every tool, each a `dict` as MCP states a tool |
+| `call_tool(name, arguments=None, check=True)` | a `ToolResult` |
+| `list_resources()` | every resource, each a `dict` as MCP states one |
+| `read_resource(uri)` | a list of `ResourceContents` |
+
+- **A list is whole.** Every page is asked for, and the items are
+  answered as one list.
+- **A `ToolResult` is the MCP result, a `dict`**, with `content`,
+  `structured`, `is_error`, and `text`, the text of every text block.
+- **A `ResourceContents` is the MCP contents, a `dict`**, with `uri`,
+  `mime_type`, `text`, and `data`, the contents as bytes.
+- **A call that fails raises.** `ToolError` where the tool answered
+  that it failed, unless `check=False`; `McpError`, with a `code`, a
+  `message` and `data`, where the request was refused; `BridgeError`
+  where Sorcerer could not be asked. All three are `sorcerer.Error`.
+- **Nothing has a deadline.** A call waits for its answer however long
+  the tool takes.
+- **Several may be in flight at once**, from several threads.
+- **A tool cannot tell a call a program made from one the agent
+  made**: it is made as the agent, in the agent's own session.
+- **Notifications are not carried yet.**
 
 ## What it keeps
 
