@@ -42,6 +42,15 @@ Three kinds of test run only where they are asked for:
 - `SORCERER_TEST_PYTHON`, a Python, runs the library itself against an
   agent that is a fake.
 
+The tool runs on Linux, and what confines a script compiles nowhere
+else. `scripts/linux-check.sh` runs clippy and every test, the three
+kinds above among them, in a container made as the provider makes the
+tool's:
+
+```sh
+sh scripts/linux-check.sh
+```
+
 ## Releasing
 
 By hand: Actions, `release sorcerer`, Run workflow. The image's version
