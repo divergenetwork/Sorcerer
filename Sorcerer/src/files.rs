@@ -29,11 +29,6 @@
 //! 8. **A restore makes the folder exactly what is kept**: what was in
 //!    it is gone. Every byte is checked against its SHA-256.
 
-// Nothing runs a script yet, and so nothing saves: the tool that runs
-// one is what comes next. What is kept is restored at every start all
-// the same.
-#![allow(dead_code, reason = "saved by the tool that runs a script, which is not written yet")]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};

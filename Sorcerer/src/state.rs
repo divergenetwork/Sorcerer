@@ -16,8 +16,14 @@
 //!    the instance's database, once in a container's life: the start
 //!    begins that too, and a call that needs them waits for it. See
 //!    [`files`](crate::files).
+//! 5. **One script runs at a time, and nothing waits for one.** While
+//!    a script runs, another is refused at once, and so is a change to
+//!    the packages. A script may call this tool's own tools, as its
+//!    agent, and a call that waited for the script to end would be
+//!    one the script waits for: neither would ever end.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use diverge_sdk::container_proxy::inside::Client;
 use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard};
@@ -46,6 +52,19 @@ pub struct State {
     /// The agent's files, as this container last saw them: nothing
     /// until they are restored. Rule 4.
     files: Mutex<Option<Known>>,
+    /// Since when a script is running, where one is: rule 5.
+    running: std::sync::Mutex<Option<Instant>>,
+}
+
+/// A script, running: rule 5. Let go, none is.
+pub struct Running(Shared);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        if let Ok(mut running) = self.0.running.lock() {
+            *running = None;
+        }
+    }
 }
 
 /// The account a script runs as, by its user and its group: the
@@ -87,15 +106,32 @@ impl State {
 }
 
 impl State {
+    /// Why nothing may begin now, where a script is running: rule 5.
+    /// `what` is what was asked for.
+    pub fn idle(&self, what: &str) -> Result<(), String> {
+        match self.running.lock().ok().and_then(|running| *running) {
+            Some(since) => Err(format!("a script has been running for {} seconds, and {what} while one runs: ask again when it has ended. Nothing waits for a script, since a script may itself be what asks", since.elapsed().as_secs())),
+            None => Ok(()),
+        }
+    }
+
+    /// Begin a script, where none is running: rule 5.
+    pub fn running(self: &Arc<Self>) -> Result<Running, String> {
+        let mut running = self.running.lock().map_err(|_| "this tool's state is lost".to_string())?;
+        if let Some(since) = *running {
+            return Err(format!("a script has been running for {} seconds, and one runs at a time: ask again when it has ended. Nothing waits for a script, since a script may itself be what asks", since.elapsed().as_secs()));
+        }
+        *running = Some(Instant::now());
+        Ok(Running(self.clone()))
+    }
+
     /// The agent's files, restored and held: rule 4. Whoever holds
     /// them is the one that reads or saves the folder.
     pub async fn files(&self) -> Result<MappedMutexGuard<'_, Known>, String> {
         let mut files = self.files.lock().await;
         if files.is_none() {
             let instance = self.store.instance(&self.client).await?;
-            // The files are the account's wherever there are accounts.
-            let owner = cfg!(unix).then_some(ACCOUNT);
-            *files = Some(files::restore(instance, &self.paths.files(), owner).await.map_err(|why| format!("this agent's files could not be restored: {why}"))?);
+            *files = Some(files::restore(instance, &self.paths.files(), self.paths.account).await.map_err(|why| format!("this agent's files could not be restored: {why}"))?);
         }
         Ok(MutexGuard::map(files, |files| files.get_or_insert_with(Known::default)))
     }

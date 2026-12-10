@@ -55,17 +55,34 @@ const SAID: usize = 4000;
 pub struct Paths {
     /// The Python that has pip: the image's own.
     pub python: PathBuf,
-    /// The folder this tool works in: the environment, as `env`, and
-    /// what is fetched for a moment, under `tmp`.
+    /// The folder this tool works in: the environment, as `env`, the
+    /// agent's files, as `files`, and what is there for a moment,
+    /// under `tmp` and `run`.
     pub home: PathBuf,
+    /// This program, which is run again to shut a script in: see
+    /// [`confine`](crate::confine).
+    pub launcher: PathBuf,
+    /// Where what a script is started with is: `run.py`, and the
+    /// `sorcerer` library.
+    pub library: PathBuf,
+    /// The account a script runs as, by its user and its group, where
+    /// there are accounts to run as.
+    pub account: Option<(u32, u32)>,
 }
 
 impl Default for Paths {
-    /// The image's: `python3`, and `/sorcerer`. `SORCERER_PYTHON` and
-    /// `SORCERER_HOME` name others.
+    /// The image's: `python3`, `/sorcerer`, this program, and
+    /// `/usr/local/lib/sorcerer`. `SORCERER_PYTHON`, `SORCERER_HOME`
+    /// and `SORCERER_LIBRARY` name others.
     fn default() -> Self {
         let named = |variable: &str, otherwise: &str| std::env::var_os(variable).filter(|value| !value.is_empty()).map(PathBuf::from).unwrap_or_else(|| PathBuf::from(otherwise));
-        Paths { python: named("SORCERER_PYTHON", "python3"), home: named("SORCERER_HOME", "/sorcerer") }
+        Paths {
+            python: named("SORCERER_PYTHON", "python3"),
+            home: named("SORCERER_HOME", "/sorcerer"),
+            launcher: std::env::current_exe().unwrap_or_else(|_| PathBuf::from("/usr/local/bin/sorcerer")),
+            library: named("SORCERER_LIBRARY", "/usr/local/lib/sorcerer"),
+            account: cfg!(target_os = "linux").then_some(crate::state::ACCOUNT),
+        }
     }
 }
 
@@ -80,7 +97,6 @@ impl Paths {
 
     /// The environment's Python: what a script is run with, and never
     /// this tool. Rule 6.
-    #[allow(dead_code, reason = "used by the tool that runs a script, which is not written yet")]
     pub fn interpreter(&self) -> PathBuf {
         python_of(&self.environment())
     }
@@ -475,7 +491,7 @@ mod tests {
 
     #[test]
     fn the_environment_is_beside_what_is_fetched_for_a_moment() {
-        let paths = Paths { python: PathBuf::from("python3"), home: PathBuf::from("/sorcerer") };
+        let paths = Paths { python: PathBuf::from("python3"), home: PathBuf::from("/sorcerer"), ..Paths::default() };
         assert_eq!(paths.environment(), PathBuf::from("/sorcerer").join("env"));
         assert!(paths.interpreter().starts_with(paths.environment()));
         // The shadow is apart from it, and neither is in the other.

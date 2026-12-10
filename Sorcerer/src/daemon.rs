@@ -5,10 +5,6 @@
 //! scope of its own. So the connection is dialled once and kept, and
 //! not once for every call.
 
-// What asks the daemon is the connection to an agent, which nothing
-// opens yet: see `agent`.
-#![allow(dead_code, reason = "used by the tool that runs a script, which is not written yet")]
-
 use std::fmt::Display;
 use std::future::Future;
 

@@ -32,10 +32,6 @@
 //! 8. **No request has a deadline.** A call takes as long as its tool
 //!    takes.
 
-// Nothing runs a script yet, and so nothing serves a bridge but the
-// tests: the tool that runs one is what comes next.
-#![allow(dead_code, reason = "served by the tool that runs a script, which is not written yet")]
-
 use std::future::Future;
 use std::sync::Arc;
 
@@ -187,17 +183,19 @@ where
     }
 }
 
+/// An agent that is a fake, for this program's tests.
 #[cfg(test)]
-mod tests {
+pub mod fake {
     use std::time::Duration;
 
-    use tokio::io::{AsyncReadExt as _, DuplexStream};
+    use rmcp::ErrorData;
+    use serde_json::{Value, json};
 
-    use super::*;
+    use super::{Answers, Method};
 
     /// An agent that is a fake: two tools over two pages, and one
     /// resource.
-    struct Fake;
+    pub struct Fake;
 
     impl Answers for Fake {
         async fn answer(&self, method: Method, params: Value) -> Result<Value, ErrorData> {
@@ -233,6 +231,14 @@ mod tests {
             }
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt as _, DuplexStream};
+
+    use super::fake::Fake;
+    use super::*;
 
     fn runtime() -> tokio::runtime::Runtime {
         tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("a runtime")

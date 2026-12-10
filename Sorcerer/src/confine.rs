@@ -45,10 +45,6 @@
 //! anyone may write to, which Landlock does not stop a script
 //! connecting to before Linux 7.1. The image has none.
 
-// Nothing runs a script yet, and so nothing makes an order: the tool
-// that runs one is what comes next.
-#![allow(dead_code, reason = "ordered by the tool that runs a script, which is not written yet")]
-
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};

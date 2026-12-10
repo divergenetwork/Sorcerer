@@ -444,7 +444,7 @@ mod tests {
                 pools.push(pool);
             }
             let home = std::env::temp_dir().join(format!("sorcerer-e2e-{tag}"));
-            let (one_paths, two_paths) = (Paths { python: PathBuf::from(&python), home: home.join("one") }, Paths { python: PathBuf::from(&python), home: home.join("two") });
+            let (one_paths, two_paths) = (Paths { python: PathBuf::from(&python), home: home.join("one"), ..Paths::default() }, Paths { python: PathBuf::from(&python), home: home.join("two"), ..Paths::default() });
             let one = Work { image: &pools[0], instance: &pools[1], paths: &one_paths };
             let two = Work { image: &pools[0], instance: &pools[2], paths: &two_paths };
             let site = |paths: &Paths, name: &str| pip::site(&paths.environment()).is_some_and(|packages| packages.join(name).is_dir());

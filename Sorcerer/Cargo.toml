@@ -31,7 +31,9 @@ sha2 = { version = "=0.11.1" }
 # a piece at a time.
 # `process`: pip is run. `time`: the start waits a moment for the
 # proxy.
-tokio = { workspace = true, features = ["fs", "io-util", "process", "time"] }
+# `macros`: a script's end, its time limit and its caller going away
+# are waited for at once.
+tokio = { workspace = true, features = ["fs", "io-util", "macros", "process", "time"] }
 
 [target.'cfg(unix)'.dependencies]
 # What opens a file without following a link, by name.

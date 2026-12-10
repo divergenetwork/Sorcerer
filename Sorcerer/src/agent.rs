@@ -16,17 +16,13 @@
 //!    from one the agent made.
 //! 3. **A caller that is no agent has no tools.** An account, another
 //!    tool and the public are refused.
-//! 4. **The connection is the script's.** It is opened for one script
-//!    and let go when the script ends, which holds the agent's
-//!    container up meanwhile and makes the agent neither active nor
-//!    busy.
+//! 4. **The connection is the script's.** It is opened at a script's
+//!    first request, so one that uses no tool opens none, and let go
+//!    when the script ends. It holds the agent's container up
+//!    meanwhile, and makes the agent neither active nor busy.
 //! 5. **A refusal a tool's server gave is carried as it gave it**: its
 //!    code, its message and its data. A failure to reach the daemon is
 //!    an internal error, with why.
-
-// Nothing runs a script yet, and so nothing connects: the tool that
-// runs one is what comes next.
-#![allow(dead_code, reason = "used by the tool that runs a script, which is not written yet")]
 
 use diverge_sdk::daemon::endpoints::agents::connect::client::execute::{ExecuteError, ExecuteHandle, execute};
 use diverge_sdk::daemon::endpoints::agents::connect::client::request::Frame as Request;
@@ -40,7 +36,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::bridge::{Answers, Method};
-use crate::state::State;
+use crate::state::{Shared, State};
 
 /// The agent calling, from the call's `_meta`: rules 1 and 3.
 pub fn calling(meta: &MetaObject) -> Result<key::Agent, String> {
@@ -75,6 +71,35 @@ pub async fn connect(state: &State, agent: &key::Agent) -> Result<Agent, String>
         })
         .await??;
     Ok(Agent(connected))
+}
+
+/// The tools of whoever called, for one script: rules 1, 3 and 4.
+pub struct Tools {
+    state: Shared,
+    /// The agent calling, or why the caller has no tools.
+    caller: Result<key::Agent, String>,
+    /// The connection, once a request needed it.
+    connected: tokio::sync::OnceCell<Result<Agent, String>>,
+}
+
+impl Tools {
+    /// The tools of the caller the call's `_meta` names.
+    pub fn of(state: Shared, meta: &MetaObject) -> Self {
+        Tools { state, caller: calling(meta), connected: tokio::sync::OnceCell::new() }
+    }
+}
+
+impl Answers for Tools {
+    async fn answer(&self, method: Method, params: Value) -> Result<Value, ErrorData> {
+        // Rule 3.
+        let agent = self.caller.as_ref().map_err(|why| ErrorData::invalid_request(why.clone(), None))?;
+        // Rule 4.
+        let connected = self.connected.get_or_init(|| connect(&self.state, agent)).await;
+        match connected {
+            Ok(agent) => agent.answer(method, params).await,
+            Err(why) => Err(ErrorData::internal_error(why.clone(), None)),
+        }
+    }
 }
 
 /// A method's `params`, read as what it takes.

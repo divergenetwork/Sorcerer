@@ -34,6 +34,7 @@ mod page;
 mod pip;
 mod register;
 mod requirement;
+mod run;
 mod state;
 mod store;
 
@@ -52,7 +53,6 @@ const NAME: &str = "sorcerer";
 
 /// What a launcher that could not run its script exits with: the
 /// script never ran.
-#[allow(dead_code, reason = "read by the tool that runs a script, which is not written yet")]
 pub const UNCONFINED: i32 = 125;
 
 /// The program: the server; on `--schema`, the schema; or a launcher.
