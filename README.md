@@ -10,19 +10,28 @@ runs Python with, to use its other tools from a program.
 | **Folder** | [`Sorcerer`](Sorcerer) |
 | **Document** | [`Sorcerer/.diverge/DIVERGE.md`](Sorcerer/.diverge/DIVERGE.md) |
 
-For now it installs the packages a program will import, and runs
-nothing yet. The library a program will use is written, as
-[`Sorcerer/python/sorcerer`](Sorcerer/python/sorcerer): `list_tools`,
-`call_tool`, `list_resources` and `read_resource`, over the tools of
-the agent that ran the program. `pip_install` installs packages from PyPI for the agent
-that asks, `pip_list` lists that agent's packages, and `pip_uninstall`
-removes some, all of them or none.
+`run_python` runs a script an agent wrote. The script uses the agent's
+other tools through a library, `sorcerer`: `list_tools`, `call_tool`,
+`list_resources` and `read_resource`. It imports what `pip_install`
+installed, and writes in a folder of files that is kept.
+
+A script runs shut in: a new network, process and IPC namespace, an
+account with nothing, Landlock and seccomp. It has no network, sees no
+other process, and reads and writes only what it is given. The
+[document](Sorcerer/.diverge/DIVERGE.md) says what each layer gives and
+what none of them does.
 
 Each agent has a Sorcerer of its own. The wheels are kept once, in the
 image's database, for every agent that installs them; what one agent
-has is kept in its instance's database, and is that agent's alone. A
-container's disk is new at every start, so the packages are unpacked
-again from the two at each.
+has, and its files, are kept in its instance's database, and are that
+agent's alone. A container's disk is new at every start, so both are
+written out again at each.
+
+| folder | what is in it |
+|---|---|
+| [`Sorcerer/src`](Sorcerer/src) | the tool: the server, pip, the files, the launcher that shuts a script in |
+| [`Sorcerer/python`](Sorcerer/python) | what a script is started with, and the `sorcerer` library |
+| [`scripts`](scripts) | the check, on Linux |
 
 ## Building and testing
 
@@ -40,12 +49,15 @@ Three kinds of test run only where they are asked for:
   of an install, a list, an uninstall and an unpacking against the real
   index.
 - `SORCERER_TEST_PYTHON`, a Python, runs the library itself against an
-  agent that is a fake.
+  agent that is a fake, and with `SORCERER_TEST_POSTGRES` the whole of
+  a run.
 
 The tool runs on Linux, and what confines a script compiles nowhere
-else. `scripts/linux-check.sh` runs clippy and every test, the three
-kinds above among them, in a container made as the provider makes the
-tool's:
+else: anywhere else the tests run a script as it is. So
+`scripts/linux-check.sh` runs clippy and every test, the three kinds
+above among them, in a container made as the provider makes the
+tool's, where a script is shut in for real and tries what it is to be
+refused:
 
 ```sh
 sh scripts/linux-check.sh
