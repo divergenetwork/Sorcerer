@@ -10,7 +10,10 @@
 //! 2. **The environment is rebuilt whenever it may differ.** At every
 //!    start, and after an operation that began to change it and did
 //!    not finish: it is made anew, and every wheel the database names
-//!    is installed into it. One routine does that: [`rebuild`].
+//!    is unpacked into it. One routine does that: [`rebuild`]. A wheel
+//!    is unpacked beside what is there only where it is a package the
+//!    environment has not: an install that moves a version, and every
+//!    uninstall, makes the environment anew, as what it is to be.
 //! 3. **An operation answers after the database is changed, and does
 //!    nothing after it answers.** One that fails, or is cut short,
 //!    before that leaves the database as it was: it did not happen.
@@ -113,7 +116,12 @@ fn dirty(why: String) -> Failed {
 
 /// Make the environment anew from the instance's database: rule 2.
 pub async fn rebuild(work: &Work<'_>) -> Result<(), String> {
-    let installed = store::installed(work.instance).await?;
+    unpack(work, &store::installed(work.instance).await?).await
+}
+
+/// Make the environment anew, with exactly `installed` in it: rule 2.
+/// Every wheel is read from the image's database.
+async fn unpack(work: &Work<'_>, installed: &[Installed]) -> Result<(), String> {
     pip::make(work.paths).await?;
     if installed.is_empty() {
         return Ok(());
@@ -121,7 +129,7 @@ pub async fn rebuild(work: &Work<'_>) -> Result<(), String> {
     let folder = work.paths.scratch("unpack").await?;
     let unpacked = async {
         let mut wheels = Vec::with_capacity(installed.len());
-        for package in &installed {
+        for package in installed {
             let wheel = folder.join(&package.filename);
             store::fetch(work.image, &package.sha256, &wheel).await?;
             wheels.push(wheel);
@@ -213,12 +221,16 @@ pub async fn install(work: &Work<'_>, parameters: Install) -> Result<Value, Fail
         true => installed.iter().filter(|package| !asked.contains_key(&package.name)).map(|package| format!("{}=={}", package.shown, package.version)).collect(),
         false => Vec::new(),
     };
-    let planned = pip::resolve(work.paths, &requirements, &pinned, parameters.upgrade).await.map_err(clean)?;
+    let planned = pip::resolve(work.paths, &installed, &requirements, &pinned, parameters.upgrade).await.map_err(clean)?;
     let after = merged(&installed, &planned).map_err(clean)?;
     if !planned.is_empty() {
         let folder = work.paths.scratch("install").await.map_err(clean)?;
         let fetched = wheels(work, &planned, &folder).await;
+        // Rule 2: beside what is there where every one is new, and
+        // otherwise the environment anew, as what it is to be.
+        let moved = planned.iter().any(|package| installed.iter().any(|was| was.name == package.name));
         let done = match fetched {
+            Ok(_) if moved => unpack(work, &after).await.map_err(dirty),
             Ok(files) => pip::install(work.paths, &files).await.map_err(dirty),
             Err(why) => Err(clean(why)),
         };
@@ -295,7 +307,8 @@ pub async fn uninstall(work: &Work<'_>, parameters: Uninstall) -> Result<Value, 
     }
     // Rule 7.
     let (after, removed): (Vec<Installed>, Vec<Installed>) = installed.into_iter().partition(|package| staying.contains(&package.name));
-    pip::uninstall(work.paths, &removed.iter().map(|package| package.shown.clone()).collect::<Vec<_>>()).await.map_err(dirty)?;
+    // Rule 2: the environment anew, with what stays.
+    unpack(work, &after).await.map_err(dirty)?;
     // Rule 3: the answer follows this.
     store::replace(work.instance, &requested, &after).await.map_err(dirty)?;
     Ok(json!({ "removed": removed.iter().map(|package| json!({ "name": package.shown, "version": package.version })).collect::<Vec<_>>() }))
@@ -434,7 +447,7 @@ mod tests {
             let (one_paths, two_paths) = (Paths { python: PathBuf::from(&python), home: home.join("one") }, Paths { python: PathBuf::from(&python), home: home.join("two") });
             let one = Work { image: &pools[0], instance: &pools[1], paths: &one_paths };
             let two = Work { image: &pools[0], instance: &pools[2], paths: &two_paths };
-            let site = |paths: &Paths, name: &str| packages(paths).is_some_and(|packages| packages.join(name).is_dir());
+            let site = |paths: &Paths, name: &str| pip::site(&paths.environment()).is_some_and(|packages| packages.join(name).is_dir());
             let wheels = || async { sqlx::query_scalar::<_, i64>("select count(*) from wheels").fetch_one(&pools[0]).await.expect("counted") };
 
             // An instance with nothing has an empty environment.
@@ -494,6 +507,26 @@ mod tests {
             rebuild(&two).await.expect("rebuilt");
             assert!(site(&one_paths, "certifi") && !site(&one_paths, "requests") && site(&two_paths, "idna"));
 
+            // A version that is moved: the environment is made anew with it, and has it once.
+            let moved = install(&two, Install { packages: vec!["idna==3.6".to_string()], upgrade: false }).await.expect("installed");
+            assert_eq!(moved, json!({ "added": [], "changed": [{ "name": "idna", "from": idna, "to": "3.6" }] }));
+            let said = |paths: &Paths| std::fs::read_dir(pip::site(&paths.environment()).expect("packages")).expect("read").flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).filter(|name| name.ends_with(".dist-info")).collect::<Vec<_>>();
+            assert_eq!(said(&two_paths), ["idna-3.6.dist-info"]);
+
+            // What pip is told to work on holds what is installed, and no code: a folder for each package, with its metadata alone.
+            for (work, paths, count) in [(&one, &one_paths, 1), (&two, &two_paths, 1)] {
+                // It is written before each resolving, from the database.
+                pip::known(paths, &store::installed(work.instance).await.expect("installed")).await.expect("known");
+                let shadow = pip::site(&paths.shadow()).expect("the shadow");
+                let held: Vec<PathBuf> = std::fs::read_dir(&shadow).expect("read").flatten().map(|entry| entry.path()).collect();
+                assert_eq!(held.len(), count, "{held:?}");
+                for folder in held {
+                    assert!(folder.extension().is_some_and(|extension| extension == "dist-info"), "{}", folder.display());
+                    let inside: Vec<_> = std::fs::read_dir(&folder).expect("read").flatten().map(|entry| entry.file_name()).collect();
+                    assert_eq!(inside, ["METADATA"], "{}", folder.display());
+                }
+            }
+
             // What has no wheel, or is no package, fails, and changes nothing.
             let none = install(&one, Install { packages: vec!["this-package-does-not-exist-zzz".to_string()], upgrade: false }).await.expect_err("none");
             assert!(none.why.contains("this-package-does-not-exist-zzz") && !none.dirty, "{}", none.why);
@@ -507,15 +540,5 @@ mod tests {
             }
             let _ = tokio::fs::remove_dir_all(&home).await;
         });
-    }
-
-    /// Where the environment's packages are: `Lib/site-packages` on
-    /// Windows, and `lib/python3.x/site-packages` elsewhere.
-    fn packages(paths: &Paths) -> Option<PathBuf> {
-        if cfg!(windows) {
-            return Some(paths.environment().join("Lib").join("site-packages"));
-        }
-        let versioned = std::fs::read_dir(paths.environment().join("lib")).ok()?.flatten().map(|entry| entry.path()).find(|path| path.is_dir())?;
-        Some(versioned.join("site-packages"))
     }
 }

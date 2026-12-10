@@ -6,6 +6,14 @@
 //! it, so that what is in it is what its agent installed and nothing
 //! else.
 //!
+//! There are two such environments. The ENVIRONMENT is the real one:
+//! the packages are unpacked into it, and a script is run with its
+//! Python. The SHADOW has no package in it, only the name, the version
+//! and the requirements of each that is installed, written by this
+//! tool from its database: it is what pip is told to work on, so that
+//! pip knows what is installed without the environment's Python ever
+//! being run.
+//!
 //! The rules:
 //!
 //! 1. **Wheels only.** Nothing is built from source: installing a
@@ -21,6 +29,13 @@
 //! 4. **A run of pip has no deadline.** It runs to its end.
 //! 5. **pip's failure is said in pip's words**: the end of what it
 //!    wrote, which is where it says why.
+//! 6. **This tool never runs the environment's Python.** A Python runs
+//!    what the packages in its environment say to run as it starts,
+//!    and this tool is root, beside the proxy. So pip is run by the
+//!    image's Python and told to work on the shadow, which holds no
+//!    code, and it unpacks wheels into the environment as into a
+//!    folder. What is installed runs only where a script runs:
+//!    confined.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -30,6 +45,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::Deserialize;
 
 use crate::requirement::normalized;
+use crate::store::Installed;
 
 /// How much of what pip wrote is said of a failure, in bytes: rule 5.
 const SAID: usize = 4000;
@@ -62,9 +78,16 @@ impl Paths {
         self.home.join("env")
     }
 
-    /// The environment's Python: what pip is told to work on.
+    /// The environment's Python: what a script is run with, and never
+    /// this tool. Rule 6.
+    #[allow(dead_code, reason = "used by the tool that runs a script, which is not written yet")]
     pub fn interpreter(&self) -> PathBuf {
-        if cfg!(windows) { self.environment().join("Scripts").join("python.exe") } else { self.environment().join("bin").join("python") }
+        python_of(&self.environment())
+    }
+
+    /// The shadow: what pip is told to work on. Rule 6.
+    pub fn shadow(&self) -> PathBuf {
+        self.home.join("shadow")
     }
 
     /// A new, empty folder for a moment's files, named for what it is
@@ -74,6 +97,23 @@ impl Paths {
         tokio::fs::create_dir_all(&folder).await.map_err(|error| format!("{} could not be made: {error}", folder.display()))?;
         Ok(folder)
     }
+}
+
+/// The Python of the environment at `environment`.
+fn python_of(environment: &Path) -> PathBuf {
+    if cfg!(windows) { environment.join("Scripts").join("python.exe") } else { environment.join("bin").join("python") }
+}
+
+/// Where the packages of the environment at `environment` are:
+/// `Lib/site-packages` on Windows, and `lib/python3.x/site-packages`
+/// elsewhere. `None` where the environment is not made.
+pub fn site(environment: &Path) -> Option<PathBuf> {
+    if cfg!(windows) {
+        let site = environment.join("Lib").join("site-packages");
+        return site.is_dir().then_some(site);
+    }
+    let versioned = std::fs::read_dir(environment.join("lib")).ok()?.flatten().map(|entry| entry.path().join("site-packages")).find(|site| site.is_dir())?;
+    Some(versioned)
 }
 
 /// One wheel pip resolved a requirement to.
@@ -209,23 +249,105 @@ async fn run(program: &Path, arguments: Vec<OsString>, what: &str) -> Result<Vec
     Ok(output.stdout)
 }
 
-/// pip, told to work on the environment, with `arguments`.
+/// pip, told to work on the shadow, with `arguments`: rule 6.
 async fn pip(paths: &Paths, arguments: Vec<OsString>, what: &str) -> Result<Vec<u8>, String> {
-    let mut whole: Vec<OsString> = vec!["-m".into(), "pip".into(), "--python".into(), paths.interpreter().into()];
+    let shadow = shadowed(paths).await?;
+    let mut whole: Vec<OsString> = vec!["-m".into(), "pip".into(), "--python".into(), shadow.into()];
     whole.extend(arguments);
     run(&paths.python, whole, what).await
 }
 
-/// Make the environment anew, with nothing installed in it. What was
-/// there is gone.
-pub async fn make(paths: &Paths) -> Result<(), String> {
-    let environment = paths.environment();
+/// Make an environment at `environment` anew, with nothing installed
+/// in it. What was there is gone.
+async fn made(paths: &Paths, environment: PathBuf, what: &str) -> Result<(), String> {
     match tokio::fs::remove_dir_all(&environment).await {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(format!("the environment at {} could not be cleared: {error}", environment.display())),
     }
-    run(&paths.python, vec!["-m".into(), "venv".into(), "--without-pip".into(), environment.into()], "making the environment").await?;
+    run(&paths.python, vec!["-m".into(), "venv".into(), "--without-pip".into(), environment.into()], what).await?;
+    Ok(())
+}
+
+/// Make the environment anew, with nothing installed in it. What was
+/// there is gone.
+pub async fn make(paths: &Paths) -> Result<(), String> {
+    made(paths, paths.environment(), "making the environment").await
+}
+
+/// The shadow's Python, with the shadow made where it is not there.
+async fn shadowed(paths: &Paths) -> Result<PathBuf, String> {
+    let python = python_of(&paths.shadow());
+    if !tokio::fs::try_exists(&python).await.unwrap_or(false) {
+        made(paths, paths.shadow(), "making the shadow of the environment").await?;
+    }
+    Ok(python)
+}
+
+/// The name of the folder that says `package` is installed. A name and
+/// a version are a package's own words, and they name a folder here:
+/// one that would name anything but a folder in its place is refused.
+fn described(package: &Installed) -> Result<String, String> {
+    let plain = |text: &str| !text.is_empty() && text.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'!' | b'_' | b'-')) && !text.starts_with('.');
+    if !plain(&package.name) || !plain(&package.version) {
+        return Err(format!("the package {:?} at the version {:?} has a name or a version that names no folder", package.shown, package.version));
+    }
+    Ok(format!("{}-{}.dist-info", package.name.replace('-', "_"), package.version))
+}
+
+/// The extras the requirements `requires` are for: each `x` of a
+/// marker `extra == "x"`.
+fn extras(requires: &[String]) -> Vec<String> {
+    let mut extras = std::collections::BTreeSet::new();
+    for requirement in requires {
+        let Some((_, marker)) = requirement.split_once(';') else { continue };
+        let mut rest = marker;
+        while let Some(at) = rest.find("extra") {
+            rest = &rest[at + "extra".len()..];
+            let Some(after) = rest.trim_start().strip_prefix("==") else { continue };
+            let after = after.trim_start();
+            let Some(quote) = after.chars().next().filter(|quote| matches!(quote, '"' | '\'')) else { continue };
+            if let Some(extra) = after[1..].split(quote).next().filter(|extra| !extra.is_empty() && extra.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))) {
+                extras.insert(extra.to_string());
+            }
+        }
+    }
+    extras.into_iter().collect()
+}
+
+/// What says `package` is installed: its name, its version, and what
+/// it requires, as a package's metadata is written. Each is one line,
+/// whatever the package wrote.
+fn metadata(package: &Installed) -> String {
+    let line = |text: &str| text.replace(['\r', '\n'], " ");
+    let mut metadata = format!("Metadata-Version: 2.1\nName: {}\nVersion: {}\n", line(&package.shown), line(&package.version));
+    for extra in extras(&package.requires) {
+        metadata.push_str(&format!("Provides-Extra: {extra}\n"));
+    }
+    for requirement in &package.requires {
+        metadata.push_str(&format!("Requires-Dist: {}\n", line(requirement)));
+    }
+    metadata
+}
+
+/// Make the shadow say that exactly `installed` is installed: rule 6.
+/// What it held is gone, and nothing in it is code.
+pub async fn known(paths: &Paths, installed: &[Installed]) -> Result<(), String> {
+    shadowed(paths).await?;
+    let site = site(&paths.shadow()).ok_or_else(|| format!("the shadow at {} has no folder for packages", paths.shadow().display()))?;
+    let failed = |error: std::io::Error| format!("the shadow of the environment could not be written: {error}");
+    let mut held = tokio::fs::read_dir(&site).await.map_err(failed)?;
+    while let Some(entry) = held.next_entry().await.map_err(failed)? {
+        match entry.file_type().await.map_err(failed)?.is_dir() {
+            true => tokio::fs::remove_dir_all(entry.path()).await.map_err(failed)?,
+            false => tokio::fs::remove_file(entry.path()).await.map_err(failed)?,
+        }
+    }
+    for package in installed {
+        let folder = site.join(described(package)?);
+        tokio::fs::create_dir(&folder).await.map_err(failed)?;
+        tokio::fs::write(folder.join("METADATA"), metadata(package)).await.map_err(failed)?;
+    }
     Ok(())
 }
 
@@ -236,11 +358,12 @@ async fn reported(folder: &Path) -> Result<Vec<Planned>, String> {
     planned(&text)
 }
 
-/// What would be installed for `requirements`, given what is installed
-/// now: rules 1 and 3. Only what would change is answered. `pinned`
-/// are requirements nothing may move from, and `upgrade` asks for the
-/// newest that every requirement allows.
-pub async fn resolve(paths: &Paths, requirements: &[String], pinned: &[String], upgrade: bool) -> Result<Vec<Planned>, String> {
+/// What would be installed for `requirements`, given that `installed`
+/// is installed now: rules 1 and 3. Only what would change is
+/// answered. `pinned` are requirements nothing may move from, and
+/// `upgrade` asks for the newest that every requirement allows.
+pub async fn resolve(paths: &Paths, installed: &[Installed], requirements: &[String], pinned: &[String], upgrade: bool) -> Result<Vec<Planned>, String> {
+    known(paths, installed).await?;
     let folder = paths.scratch("resolve").await?;
     let resolved = async {
         let mut arguments: Vec<OsString> = vec!["install".into(), "--dry-run".into(), "--only-binary".into(), ":all:".into(), "--quiet".into(), "--report".into(), folder.join("report.json").into()];
@@ -292,26 +415,17 @@ pub async fn download(paths: &Paths, planned: &[Planned], folder: &Path) -> Resu
     Ok(())
 }
 
-/// Install the wheels at `wheels` into the environment, as they are:
-/// rule 2.
+/// Unpack the wheels at `wheels` into the environment, as they are:
+/// rules 2 and 6. They are unpacked beside what is there, so none of
+/// them is a package the environment has at another version: where
+/// one would be, the environment is made anew instead.
 pub async fn install(paths: &Paths, wheels: &[PathBuf]) -> Result<(), String> {
     if wheels.is_empty() {
         return Ok(());
     }
-    let mut arguments: Vec<OsString> = vec!["install".into(), "--no-index".into(), "--no-deps".into(), "--no-compile".into(), "--quiet".into()];
+    let mut arguments: Vec<OsString> = vec!["install".into(), "--no-index".into(), "--no-deps".into(), "--no-compile".into(), "--ignore-installed".into(), "--quiet".into(), "--prefix".into(), paths.environment().into()];
     arguments.extend(wheels.iter().map(OsString::from));
-    pip(paths, arguments, "installing the wheels").await?;
-    Ok(())
-}
-
-/// Remove the packages `names` from the environment.
-pub async fn uninstall(paths: &Paths, names: &[String]) -> Result<(), String> {
-    if names.is_empty() {
-        return Ok(());
-    }
-    let mut arguments: Vec<OsString> = vec!["uninstall".into(), "--yes".into(), "--quiet".into()];
-    arguments.extend(names.iter().map(OsString::from));
-    pip(paths, arguments, "removing the packages").await?;
+    pip(paths, arguments, "unpacking the wheels").await?;
     Ok(())
 }
 
@@ -358,5 +472,27 @@ mod tests {
         let paths = Paths { python: PathBuf::from("python3"), home: PathBuf::from("/sorcerer") };
         assert_eq!(paths.environment(), PathBuf::from("/sorcerer").join("env"));
         assert!(paths.interpreter().starts_with(paths.environment()));
+        // The shadow is apart from it, and neither is in the other.
+        assert_eq!(paths.shadow(), PathBuf::from("/sorcerer").join("shadow"));
+    }
+
+    fn has(shown: &str, version: &str, requires: &[&str]) -> Installed {
+        Installed { name: normalized(shown), shown: shown.to_string(), version: version.to_string(), sha256: String::new(), filename: String::new(), requires: requires.iter().map(|one| one.to_string()).collect() }
+    }
+
+    #[test]
+    fn the_shadow_says_what_is_installed_and_holds_no_code() {
+        let requests = has("Requests", "2.32.3", &["idna<4,>=2.5", "PySocks!=1.5.7,>=1.5.6; extra == \"socks\"", "chardet<6,>=3.0.2; extra == 'use_chardet_on_py3'", "x; python_version < \"3\" and extra==\"old\""]);
+        assert_eq!(described(&requests).as_deref(), Ok("requests-2.32.3.dist-info"));
+        assert_eq!(described(&has("Typing_Extensions", "4.12.2", &[])).as_deref(), Ok("typing_extensions-4.12.2.dist-info"));
+        assert_eq!(described(&has("torch", "2.5.0+cpu", &[])).as_deref(), Ok("torch-2.5.0+cpu.dist-info"));
+        assert_eq!(metadata(&requests), "Metadata-Version: 2.1\nName: Requests\nVersion: 2.32.3\nProvides-Extra: old\nProvides-Extra: socks\nProvides-Extra: use_chardet_on_py3\nRequires-Dist: idna<4,>=2.5\nRequires-Dist: PySocks!=1.5.7,>=1.5.6; extra == \"socks\"\nRequires-Dist: chardet<6,>=3.0.2; extra == 'use_chardet_on_py3'\nRequires-Dist: x; python_version < \"3\" and extra==\"old\"\n");
+        // A package's words name no folder but its own, and write no line but their own.
+        for version in ["1.0/../../x", "..", "1.0\\x", "", ".pth", "1 0"] {
+            assert!(described(&has("x", version, &[])).is_err(), "{version:?}");
+        }
+        assert!(described(&Installed { name: "../x".to_string(), ..has("x", "1.0", &[]) }).is_err());
+        assert_eq!(metadata(&has("x\nRequires-Dist: evil", "1.0\r\n", &["y\nName: z"])), "Metadata-Version: 2.1\nName: x Requires-Dist: evil\nVersion: 1.0  \nRequires-Dist: y Name: z\n");
+        assert!(extras(&["idna".to_string(), "x; os_name == \"extra\"".to_string(), "y; extra == \"../z\"".to_string()]).is_empty());
     }
 }
