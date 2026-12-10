@@ -18,6 +18,7 @@ use std::sync::Arc;
 use diverge_sdk::container_proxy::inside::Client;
 use tokio::sync::{Mutex, MutexGuard};
 
+use crate::daemon::Daemon;
 use crate::packages::{self, Work};
 use crate::pip::Paths;
 use crate::store::Store;
@@ -28,6 +29,8 @@ use crate::store::Store;
 pub struct State {
     /// The proxy, as one client: the daemon and Postgres.
     pub client: Client,
+    /// The connection to the daemon, kept.
+    pub daemon: Daemon,
     /// The wheels, and what this instance has.
     pub store: Store,
     /// Where pip and the environment are.

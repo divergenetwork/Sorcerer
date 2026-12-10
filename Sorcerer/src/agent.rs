@@ -1,0 +1,133 @@
+//! The agent's tools, as the agent: what a script's requests are
+//! answered from.
+//!
+//! The daemon lets a tool run MCP exchanges as an agent it is attached
+//! to: its `agents connect`, which the tool is granted in
+//! [`register`](crate::register). Each exchange is answered exactly as
+//! the same one from the agent's own container is.
+//!
+//! The rules:
+//!
+//! 1. **A script uses the tools of the agent that ran it**, and no
+//!    other's: the agent is the caller of the call that runs the
+//!    script, as the daemon attests it, and never what the call says.
+//! 2. **By the names the agent sees them by**, with the agent's own
+//!    session in each tool. A tool cannot tell a call a script made
+//!    from one the agent made.
+//! 3. **A caller that is no agent has no tools.** An account, another
+//!    tool and the public are refused.
+//! 4. **The connection is the script's.** It is opened for one script
+//!    and let go when the script ends, which holds the agent's
+//!    container up meanwhile and makes the agent neither active nor
+//!    busy.
+//! 5. **A refusal a tool's server gave is carried as it gave it**: its
+//!    code, its message and its data. A failure to reach the daemon is
+//!    an internal error, with why.
+
+// Nothing runs a script yet, and so nothing connects: the tool that
+// runs one is what comes next.
+#![allow(dead_code, reason = "used by the tool that runs a script, which is not written yet")]
+
+use diverge_sdk::daemon::endpoints::agents::connect::client::execute::{ExecuteError, ExecuteHandle, execute};
+use diverge_sdk::daemon::endpoints::agents::connect::client::request::Frame as Request;
+use diverge_sdk::daemon::{key, reference};
+use diverge_sdk::provider::endpoints::containers::client::{Answered, UnaryError};
+use diverge_sdk::shared::mcp::attestation::{self, Caller};
+use rmcp::ErrorData;
+use rmcp::model::MetaObject;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::bridge::{Answers, Method};
+use crate::state::State;
+
+/// The agent calling, from the call's `_meta`: rules 1 and 3.
+pub fn calling(meta: &MetaObject) -> Result<key::Agent, String> {
+    match attestation::request(meta) {
+        Ok(Caller::Agent(agent)) => Ok(agent.key),
+        Ok(_) => Err("a script uses the tools of the agent that runs it, and the caller is no agent".to_string()),
+        Err(error) => Err(format!("the call carries no caller the daemon attested: {error}")),
+    }
+}
+
+/// An agent, connected to: its tools answer through it. Rule 4:
+/// dropped, the connection is let go.
+pub struct Agent(ExecuteHandle);
+
+/// Connect to `agent`, as the daemon lets this tool: rule 4.
+pub async fn connect(state: &State, agent: &key::Agent) -> Result<Agent, String> {
+    let request = Request { agent: reference::Agent::TemplateIndex { template: agent.template.clone(), index: agent.index }, relay: None };
+    let connected = state
+        .daemon
+        .open(&state.client, "the agent's tools", |handle| {
+            let request = request.clone();
+            async move {
+                match execute(&handle, &request).await {
+                    Ok(connected) => Ok(Ok(connected)),
+                    // The daemon's own answers: asked again, they are the same.
+                    Err(ExecuteError::NotFound) => Ok(Err("the daemon knows no agent that is the one calling".to_string())),
+                    Err(ExecuteError::Forbidden) => Ok(Err("the daemon does not let this tool use the tools of the agent calling: the tool is not attached to it".to_string())),
+                    Err(ExecuteError::Daemon(error)) => Ok(Err(format!("the daemon could not connect to the agent: {}", error.0))),
+                    Err(error) => Err(error),
+                }
+            }
+        })
+        .await??;
+    Ok(Agent(connected))
+}
+
+/// A method's `params`, read as what it takes.
+fn read<P: DeserializeOwned>(params: Value) -> Result<P, ErrorData> {
+    serde_json::from_value(params).map_err(|error| ErrorData::invalid_params(format!("the params are not what the method takes: {error}"), None))
+}
+
+/// What the daemon answered, as a `result` or an error: rule 5.
+fn said<T: Serialize, A: Answered<Refusal = ErrorData>>(answer: Result<T, UnaryError<A>>) -> Result<Value, ErrorData> {
+    match answer {
+        Ok(result) => serde_json::to_value(result).map_err(|error| ErrorData::internal_error(format!("the answer is not JSON: {error}"), None)),
+        Err(UnaryError::Refused(error)) => Err(error),
+        Err(error) => Err(ErrorData::internal_error(format!("the agent's tools did not answer: {error}"), None)),
+    }
+}
+
+impl Answers for Agent {
+    async fn answer(&self, method: Method, params: Value) -> Result<Value, ErrorData> {
+        match method {
+            Method::ListTools => said(self.0.list_tools(read(params)?).await),
+            Method::CallTool => said(self.0.call_tool(read(params)?).await),
+            Method::ListResources => said(self.0.list_resources(read(params)?).await),
+            Method::ReadResource => said(self.0.read_resource(read(params)?).await),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rmcp::model::{CallToolRequestParams, ErrorCode, PaginatedRequestParams, ReadResourceRequestParams};
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn params_are_read_as_mcp_states_them() {
+        // A list takes none, or a cursor.
+        assert!(read::<Option<PaginatedRequestParams>>(Value::Null).expect("none").is_none());
+        let page = read::<Option<PaginatedRequestParams>>(json!({ "cursor": "2" })).expect("a cursor").expect("some");
+        assert_eq!(page.cursor.as_deref(), Some("2"));
+        // A call takes a name, with or without arguments.
+        let call = read::<CallToolRequestParams>(json!({ "name": "memory_remember", "arguments": { "text": "x" } })).expect("a call");
+        assert_eq!((call.name.as_ref(), call.arguments.as_ref().and_then(|arguments| arguments.get("text"))), ("memory_remember", Some(&json!("x"))));
+        assert!(read::<CallToolRequestParams>(json!({ "name": "memory_list" })).expect("a call").arguments.is_none());
+        assert_eq!(read::<ReadResourceRequestParams>(json!({ "uri": "memo://a" })).expect("a read").uri, "memo://a");
+        // What is not that is refused as the script's own mistake.
+        for wrong in [Value::Null, json!({}), json!({ "name": 1 }), json!({ "name": "x", "arguments": [1] })] {
+            assert_eq!(read::<CallToolRequestParams>(wrong.clone()).expect_err("no call").code, ErrorCode::INVALID_PARAMS, "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_caller_that_is_no_agent_has_no_tools() {
+        assert!(calling(&MetaObject::default()).is_err());
+    }
+}

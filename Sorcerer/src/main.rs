@@ -20,8 +20,10 @@
 //! start. So the program listens before anything else, and whatever a
 //! start has to do is begun once the registration is answered.
 
+mod agent;
 mod arguments;
 mod bridge;
+mod daemon;
 mod mcp;
 mod packages;
 mod page;

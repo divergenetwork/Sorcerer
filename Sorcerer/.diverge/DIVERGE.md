@@ -129,4 +129,12 @@ the environment waits for that; `pip_list` does not.
 An agent with many packages, or large ones, is given more by its
 template, with `extra_memory` and `extra_disk`.
 
-Of the daemon, nothing: it asks for no grant.
+Of the daemon, one grant: `connect` over the agents it is attached to.
+
+```json
+{ "agents": { "actions": ["connect"], "within": "attached" } }
+```
+
+It is how a program will reach the tools of the agent that ran it, as
+that agent. It reaches no agent the tool is not attached to, and
+nothing else of an agent's.
