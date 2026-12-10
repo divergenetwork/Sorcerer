@@ -9,9 +9,11 @@
 //! | `POST /register` | the registration, once | [`register`] |
 //! | `/mcp` | the MCP server: the tools an agent calls | [`mcp`] |
 //!
-//! `--schema`, the program's one argument, prints the JSON Schema of
-//! the arguments it takes, which is the `schema` of the image's
-//! `.diverge/DIVERGE.md`.
+//! `--schema` prints the JSON Schema of the arguments it takes, which
+//! is the `schema` of the image's `.diverge/DIVERGE.md`.
+//!
+//! `--launch` and `--confined` are not for a person: the server runs
+//! itself again with them to run a script shut in. See [`confine`].
 //!
 //! # Listening first
 //!
@@ -23,6 +25,7 @@
 mod agent;
 mod arguments;
 mod bridge;
+mod confine;
 mod daemon;
 mod files;
 mod mcp;
@@ -47,12 +50,27 @@ use crate::state::State;
 /// in `.diverge/DIVERGE.md`.
 const NAME: &str = "sorcerer";
 
-/// The program: the server, or, on `--schema`, the schema.
+/// What a launcher that could not run its script exits with: the
+/// script never ran.
+#[allow(dead_code, reason = "read by the tool that runs a script, which is not written yet")]
+pub const UNCONFINED: i32 = 125;
+
+/// The program: the server; on `--schema`, the schema; or a launcher.
 fn main() {
-    let mut arguments = std::env::args_os().skip(1);
-    match (arguments.next(), arguments.next()) {
-        (None, None) => {}
-        (Some(argument), None) if argument == "--schema" => return schema(),
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    match arguments.as_slice() {
+        [] => {}
+        ["--schema"] => return schema(),
+        // Before any thread is made: what confines a process confines
+        // the thread that asks, and there is to be one.
+        #[cfg(target_os = "linux")]
+        ["--launch", order] => match confine::launch(order) {
+            Ok(code) => std::process::exit(code),
+            Err(why) => unconfined(&why),
+        },
+        #[cfg(target_os = "linux")]
+        ["--confined", order, alive] => unconfined(&confine::confined(order, alive)),
         _ => {
             let _ = writeln!(std::io::stderr(), "usage: {NAME} [--schema]");
             std::process::exit(2);
@@ -60,6 +78,14 @@ fn main() {
     }
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("the runtime could not be built");
     runtime.block_on(serve());
+}
+
+/// A script that was not run, because it could not be confined: why,
+/// where the script's own output would be.
+#[cfg(target_os = "linux")]
+fn unconfined(why: &str) -> ! {
+    let _ = writeln!(std::io::stderr(), "{NAME}: the script was not run, because it could not be confined: {why}");
+    std::process::exit(UNCONFINED)
 }
 
 /// `--schema`: the JSON Schema of [`Arguments`] on stdout.

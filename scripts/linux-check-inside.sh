@@ -14,5 +14,9 @@ export SORCERER_TEST_PIP=python3
 
 cd /src
 cargo clippy --all-targets --locked -- -D warnings
+# What confines a script is this program run again: it is built, and
+# the tests are told where it is.
+cargo build --locked
+export SORCERER_TEST_CONFINED=/target/debug/sorcerer
 cargo test --locked "$@"
 echo "LINUX CHECK OK"
