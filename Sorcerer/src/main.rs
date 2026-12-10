@@ -21,6 +21,7 @@
 //! start has to do is begun once the registration is answered.
 
 mod arguments;
+mod bridge;
 mod mcp;
 mod packages;
 mod page;
