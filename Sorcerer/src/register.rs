@@ -18,9 +18,9 @@ use crate::state::Shared;
 static REGISTERED: OnceLock<(Request, Arguments)> = OnceLock::new();
 
 /// What the tool asks of the daemon: to use the tools of the agents
-/// it is attached to, as each of them, which is how a script reaches
-/// the tools of the agent that ran it. See [`agent`](crate::agent).
-/// It reaches no agent it is not attached to, and nothing else of an
+/// that have it, as each of them, which is how a script reaches the
+/// tools of the agent that ran it. See [`agent`](crate::agent). It
+/// reaches no agent that does not have it, and nothing else of an
 /// agent's. Installing a package uses the tool's own databases and
 /// the network, and no grant.
 fn permissions() -> Vec<Grant> {
@@ -34,7 +34,7 @@ fn permissions() -> Vec<Grant> {
 ///    person reads as the tool's start error.
 /// 2. A second registration is `409`, whatever it carries.
 /// 3. Otherwise `200`, with [`permissions`]. A tool declares no
-///    dependencies.
+///    tools.
 pub async fn register(State(state): State<Shared>, Json(request): Json<Request>) -> Result<(StatusCode, Json<Response>), (StatusCode, Json<Value>)> {
     // Rule 1.
     let arguments = serde_json::from_value::<Arguments>(request.arguments.clone()).map_err(|error| (StatusCode::BAD_REQUEST, Json(json!({ "kind": "arguments", "error": error.to_string() }))))?;

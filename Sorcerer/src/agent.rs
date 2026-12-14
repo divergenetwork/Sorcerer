@@ -1,8 +1,8 @@
 //! The agent's tools, as the agent: what a script's requests are
 //! answered from.
 //!
-//! The daemon lets a tool run MCP exchanges as an agent it is attached
-//! to: its `agents connect`, which the tool is granted in
+//! The daemon lets a tool run MCP exchanges as an agent that has it:
+//! its `agents connect`, which the tool is granted in
 //! [`register`](crate::register). Each exchange is answered exactly as
 //! the same one from the agent's own container is.
 //!
@@ -63,7 +63,7 @@ pub async fn connect(state: &State, agent: &key::Agent) -> Result<Agent, String>
                     Ok(connected) => Ok(Ok(connected)),
                     // The daemon's own answers: asked again, they are the same.
                     Err(ExecuteError::NotFound) => Ok(Err("the daemon knows no agent that is the one calling".to_string())),
-                    Err(ExecuteError::Forbidden) => Ok(Err("the daemon does not let this tool use the tools of the agent calling: the tool is not attached to it".to_string())),
+                    Err(ExecuteError::Forbidden) => Ok(Err("the daemon does not let this tool use the tools of the agent calling: that agent does not have this tool".to_string())),
                     Err(ExecuteError::Daemon(error)) => Ok(Err(format!("the daemon could not connect to the agent: {}", error.0))),
                     Err(error) => Err(error),
                 }
