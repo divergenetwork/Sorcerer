@@ -10,22 +10,15 @@ runs Python with, to use its other tools from a program.
 | **Folder** | [`Sorcerer`](Sorcerer) |
 | **Document** | [`Sorcerer/.diverge/DIVERGE.md`](Sorcerer/.diverge/DIVERGE.md) |
 
-`run_python` runs a script an agent wrote. The script uses the agent's
-other tools through a library, `sorcerer`: `list_tools`, `call_tool`,
-`list_resources` and `read_resource`. It imports what `pip_install`
-installed, and writes in a folder of files that is kept.
+An agent writes a script and the tool runs it. The script uses the
+agent's other tools through a library, so one script can call many of
+them, loop over them, and keep only what matters. It runs shut in: no
+network, no other process, and no file but its own.
 
-A script runs shut in: a new network, process and IPC namespace, an
-account with nothing, Landlock and seccomp. It has no network, sees no
-other process, and reads and writes only what it is given. The
-[document](Sorcerer/.diverge/DIVERGE.md) says what each layer gives and
-what none of them does.
+The [document](Sorcerer/.diverge/DIVERGE.md) says how to give an agent
+the tool, what a script can and cannot do, and what is kept.
 
-Each agent has a Sorcerer of its own. The wheels are kept once, in the
-image's database, for every agent that installs them; what one agent
-has, and its files, are kept in its instance's database, and are that
-agent's alone. A container's disk is new at every start, so both are
-written out again at each.
+What follows is for building and releasing the image.
 
 | folder | what is in it |
 |---|---|
