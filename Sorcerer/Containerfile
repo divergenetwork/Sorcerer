@@ -55,8 +55,9 @@ COPY Sorcerer/python/run.py /usr/local/lib/sorcerer/run.py
 COPY Sorcerer/python/sorcerer /usr/local/lib/sorcerer/sorcerer
 
 # What the image says of itself: its type, its name, the schema of its
-# arguments, what it needs. Copied from the source, the same bytes on
-# every platform.
+# arguments, what it needs, and its icons, read by the registry when the
+# image is pushed. Copied from the source, the same bytes on every
+# platform.
 COPY Sorcerer/.diverge /.diverge
 
 # The program's own server, on the loopback: 8080, or whatever `PORT`
