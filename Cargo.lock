@@ -548,9 +548,9 @@ dependencies = [
 
 [[package]]
 name = "diverge-sdk"
-version = "1.0.6"
+version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1898bda2dd8cb33b3f22678e1ad189c0af82e27148e4a31cf55cd20ecf5f4e74"
+checksum = "005dbac01148394b58d3aca42a332ae8925690141b3c77696bdfbdf82e50dbe0"
 dependencies = [
  "aes-gcm",
  "axum",
@@ -1981,9 +1981,9 @@ dependencies = [
 
 [[package]]
 name = "rmcp"
-version = "3.13.0"
+version = "3.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3649431065fbd379791432dfdf5568c27223f07b1ee12f3f911242c8766f2fe7"
+checksum = "e0bd0df65c02a8f9ea22a93879a9dffb1636f1ec5fb248b932067c1f2d7e7e50"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2003,7 +2003,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
- "sha2",
+ "serde_path_to_error",
  "sse-stream",
  "thiserror",
  "tokio",
