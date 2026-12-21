@@ -53,7 +53,7 @@ pub struct Agent(ExecuteHandle);
 
 /// Connect to `agent`, as the daemon lets this tool: rule 4.
 pub async fn connect(state: &State, agent: &key::Agent) -> Result<Agent, String> {
-    let request = Request { agent: reference::Agent::TemplateIndex { template: agent.template.clone(), index: agent.index }, relay: None };
+    let request = Request { agent: reference::Agent::TemplateIndex { template: agent.template.clone(), index: agent.index }, relay: None, via: None };
     let connected = state
         .daemon
         .open(&state.client, "the agent's tools", |handle| {
