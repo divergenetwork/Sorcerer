@@ -1,7 +1,7 @@
 //! The agent's tools, as the agent: what a script's requests are
 //! answered from.
 //!
-//! The daemon lets a tool run MCP exchanges as an agent that has it:
+//! The civilization lets a tool run MCP exchanges as an agent that has it:
 //! its `agents connect`, which the tool is granted in
 //! [`register`](crate::register). Each exchange is answered exactly as
 //! the same one from the agent's own container is.
@@ -10,7 +10,7 @@
 //!
 //! 1. **A script uses the tools of the agent that ran it**, and no
 //!    other's: the agent is the caller of the call that runs the
-//!    script, as the daemon attests it, and never what the call says.
+//!    script, as the civilization attests it, and never what the call says.
 //! 2. **By the names the agent sees them by**, with the agent's own
 //!    session in each tool. A tool cannot tell a call a script made
 //!    from one the agent made.
@@ -21,12 +21,12 @@
 //!    when the script ends. It holds the agent's container up
 //!    meanwhile, and makes the agent neither active nor busy.
 //! 5. **A refusal a tool's server gave is carried as it gave it**: its
-//!    code, its message and its data. A failure to reach the daemon is
+//!    code, its message and its data. A failure to reach the civilization is
 //!    an internal error, with why.
 
-use diverge_sdk::daemon::endpoints::agents::connect::client::execute::{ExecuteError, ExecuteHandle, execute};
-use diverge_sdk::daemon::endpoints::agents::connect::client::request::Frame as Request;
-use diverge_sdk::daemon::{key, reference};
+use diverge_sdk::civilization::endpoints::agents::connect::client::execute::{ExecuteError, ExecuteHandle, execute};
+use diverge_sdk::civilization::endpoints::agents::connect::client::request::Frame as Request;
+use diverge_sdk::civilization::{key, reference};
 use diverge_sdk::provider::endpoints::containers::client::{Answered, UnaryError};
 use diverge_sdk::shared::mcp::attestation::{self, Caller};
 use rmcp::ErrorData;
@@ -43,7 +43,7 @@ pub fn calling(meta: &MetaObject) -> Result<key::Agent, String> {
     match attestation::request(meta) {
         Ok(Caller::Agent(agent)) => Ok(agent.key),
         Ok(_) => Err("a script uses the tools of the agent that runs it, and the caller is no agent".to_string()),
-        Err(error) => Err(format!("the call carries no caller the daemon attested: {error}")),
+        Err(error) => Err(format!("the call carries no caller the civilization attested: {error}")),
     }
 }
 
@@ -51,20 +51,20 @@ pub fn calling(meta: &MetaObject) -> Result<key::Agent, String> {
 /// dropped, the connection is let go.
 pub struct Agent(ExecuteHandle);
 
-/// Connect to `agent`, as the daemon lets this tool: rule 4.
+/// Connect to `agent`, as the civilization lets this tool: rule 4.
 pub async fn connect(state: &State, agent: &key::Agent) -> Result<Agent, String> {
     let request = Request { agent: reference::Agent::TemplateIndex { template: agent.template.clone(), index: agent.index }, relay: None };
     let connected = state
-        .daemon
+        .civilization
         .open(&state.client, "the agent's tools", |handle| {
             let request = request.clone();
             async move {
                 match execute(&handle, &request).await {
                     Ok(connected) => Ok(Ok(connected)),
-                    // The daemon's own answers: asked again, they are the same.
-                    Err(ExecuteError::NotFound) => Ok(Err("the daemon knows no agent that is the one calling".to_string())),
-                    Err(ExecuteError::Forbidden) => Ok(Err("the daemon does not let this tool use the tools of the agent calling: that agent does not have this tool".to_string())),
-                    Err(ExecuteError::Daemon(error)) => Ok(Err(format!("the daemon could not connect to the agent: {}", error.0))),
+                    // The civilization's own answers: asked again, they are the same.
+                    Err(ExecuteError::NotFound) => Ok(Err("the civilization knows no agent that is the one calling".to_string())),
+                    Err(ExecuteError::Forbidden) => Ok(Err("the civilization does not let this tool use the tools of the agent calling: that agent does not have this tool".to_string())),
+                    Err(ExecuteError::Civilization(error)) => Ok(Err(format!("the civilization could not connect to the agent: {}", error.0))),
                     Err(error) => Err(error),
                 }
             }
@@ -107,7 +107,7 @@ fn read<P: DeserializeOwned>(params: Value) -> Result<P, ErrorData> {
     serde_json::from_value(params).map_err(|error| ErrorData::invalid_params(format!("the params are not what the method takes: {error}"), None))
 }
 
-/// What the daemon answered, as a `result` or an error: rule 5.
+/// What the civilization answered, as a `result` or an error: rule 5.
 fn said<T: Serialize, A: Answered<Refusal = ErrorData>>(answer: Result<T, UnaryError<A>>) -> Result<Value, ErrorData> {
     match answer {
         Ok(result) => serde_json::to_value(result).map_err(|error| ErrorData::internal_error(format!("the answer is not JSON: {error}"), None)),

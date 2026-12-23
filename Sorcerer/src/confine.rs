@@ -2,7 +2,7 @@
 //! shuts itself in and then becomes the script's Python.
 //!
 //! The proxy beside this tool answers on the container's loopback with
-//! no credential: the daemon as this tool, and Postgres as its
+//! no credential: the civilization as this tool, and Postgres as its
 //! administrator, the image's database with every agent's wheels in
 //! it. So what an agent's script may reach decides what one agent may
 //! do to every other, and a script is run where it reaches nothing

@@ -1,5 +1,5 @@
 //! `POST /register`: the registration, once, and what the tool asks of
-//! the daemon.
+//! the civilization.
 
 use std::sync::OnceLock;
 
@@ -17,7 +17,7 @@ use crate::state::Shared;
 /// The one registration: the request, and its arguments as read.
 static REGISTERED: OnceLock<(Request, Arguments)> = OnceLock::new();
 
-/// What the tool asks of the daemon: to use the tools of the agents
+/// What the tool asks of the civilization: to use the tools of the agents
 /// that have it, as each of them, which is how a script reaches the
 /// tools of the agent that ran it. See [`agent`](crate::agent). It
 /// reaches no agent that does not have it, and nothing else of an

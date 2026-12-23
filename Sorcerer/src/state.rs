@@ -28,7 +28,7 @@ use std::time::Instant;
 use diverge_sdk::container_proxy::inside::Client;
 use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard};
 
-use crate::daemon::Daemon;
+use crate::civilization::Civilization;
 use crate::files::{self, Known};
 use crate::packages::{self, Work};
 use crate::pip::Paths;
@@ -38,10 +38,10 @@ use crate::store::Store;
 /// databases, and its environment.
 #[derive(Default)]
 pub struct State {
-    /// The proxy, as one client: the daemon and Postgres.
+    /// The proxy, as one client: the civilization and Postgres.
     pub client: Client,
-    /// The connection to the daemon, kept.
-    pub daemon: Daemon,
+    /// The connection to the civilization, kept.
+    pub civilization: Civilization,
     /// The wheels, and what this instance has.
     pub store: Store,
     /// Where pip and the environment are.

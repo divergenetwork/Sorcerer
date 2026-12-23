@@ -144,7 +144,7 @@ impl ServerHandler for Server {
         if !NAMES.contains(&request.name.as_ref()) {
             return Err(ErrorData::invalid_params(format!("there is no tool named {}", request.name), None));
         }
-        // Who is calling, as the daemon stamped it. rmcp moves a
+        // Who is calling, as the civilization stamped it. rmcp moves a
         // request's `_meta` into the context before the handler runs,
         // so that is where it is, unless only the request has it.
         let stamped = |meta: &MetaObject| meta.0.contains_key(diverge_sdk::shared::mcp::KEY);

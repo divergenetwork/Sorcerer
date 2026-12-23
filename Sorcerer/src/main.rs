@@ -26,7 +26,7 @@ mod agent;
 mod arguments;
 mod bridge;
 mod confine;
-mod daemon;
+mod civilization;
 mod files;
 mod mcp;
 mod packages;

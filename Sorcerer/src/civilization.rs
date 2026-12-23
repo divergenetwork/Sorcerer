@@ -1,6 +1,6 @@
-//! The daemon, as the tool reaches it: one connection, kept.
+//! The civilization, as the tool reaches it: one connection, kept.
 //!
-//! The proxy beside the program carries the daemon's whole protocol
+//! The proxy beside the program carries the civilization's whole protocol
 //! over one WebSocket, and any number of requests share it, each a
 //! scope of its own. So the connection is dialled once and kept, and
 //! not once for every call.
@@ -12,14 +12,14 @@ use diverge_sdk::container_proxy::inside::Client;
 use diverge_sdk::wire::client::handle::Handle;
 use tokio::sync::Mutex;
 
-/// The connection to the daemon: dialled on first use, and again when
+/// The connection to the civilization: dialled on first use, and again when
 /// an ask finds it gone.
 #[derive(Default)]
-pub struct Daemon {
+pub struct Civilization {
     handle: Mutex<Option<Handle>>,
 }
 
-impl Daemon {
+impl Civilization {
     /// The connection held, or a new one dialled. One dial at a time:
     /// callers that find none wait for the one that is dialling, and
     /// share what it made.
@@ -28,12 +28,12 @@ impl Daemon {
         if let Some(handle) = held.as_ref() {
             return Ok(handle.clone());
         }
-        let handle = client.daemon().await.map_err(|error| format!("the daemon could not be reached: {error}"))?;
+        let handle = client.civilization().await.map_err(|error| format!("the civilization could not be reached: {error}"))?;
         *held = Some(handle.clone());
         Ok(handle)
     }
 
-    /// Open a request on the daemon: `open`, handed the connection.
+    /// Open a request on the civilization: `open`, handed the connection.
     /// The rules:
     ///
     /// 1. The connection kept is tried first.
@@ -55,6 +55,6 @@ impl Daemon {
         // Rule 2.
         *self.handle.lock().await = None;
         // Rule 3.
-        open(self.handle(client).await?).await.map_err(|error| format!("{what} could not be asked of the daemon: {error}"))
+        open(self.handle(client).await?).await.map_err(|error| format!("{what} could not be asked of the civilization: {error}"))
     }
 }
