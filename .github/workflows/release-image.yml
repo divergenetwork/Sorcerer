@@ -25,6 +25,16 @@
 #   released is refused by the registry, and fails the run with the
 #   image published and no version stated.
 #
+# THE SOURCE IT IS BUILT FROM
+#
+#   The same request states, at the registry, the GitHub source the
+#   image is built from: this repository, as `owner/name`, and the
+#   commit the run is of, whole, which every job checked out. The
+#   registry asks GitHub that the repository is public and has that
+#   commit, and takes no repository but this one from a run of it. A
+#   source it will not state fails the run as a version does, with the
+#   image published and nothing stated.
+#
 # HOW IT SIGNS IN: NO SECRET
 #
 #   The registry repository lists this GitHub repository as a publisher.
@@ -242,7 +252,10 @@ jobs:
             echo "{\"digest\": \"$digest\", \"references\": [{\"registry\": \"$REGISTRY\", \"name\": \"$NAMESPACE/${{ inputs.image }}\"}]}"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: State the version of Diverge it is built for
+      # The version of Diverge it is built for, and the GitHub source it
+      # is built from, in one request: this repository, at the commit
+      # this run is of.
+      - name: State the version of Diverge it is built for, and its source
         env:
           DIGEST: ${{ steps.index.outputs.digest }}
           DIVERGE: ${{ needs.version.outputs.diverge }}
@@ -250,13 +263,14 @@ jobs:
           set -euo pipefail
           basic=$(jq --raw-output --arg registry "$REGISTRY" '.auths[$registry].auth' ~/.docker/config.json)
           address="https://$REGISTRY/namespaces/$NAMESPACE/repositories/${{ inputs.image }}/manifests/$DIGEST"
-          status=$(curl --silent --show-error --output /tmp/stated.json --write-out '%{http_code}' --request PATCH --header "Authorization: Basic $basic" --header "Content-Type: application/json" --data "$(jq --null-input --compact-output --arg version "$DIVERGE" '{diverge_version: $version}')" "$address")
+          body=$(jq --null-input --compact-output --arg version "$DIVERGE" --arg repository "$GITHUB_REPOSITORY" --arg commit "$GITHUB_SHA" '{diverge_version: $version, github_source: {repository: $repository, commit: $commit}}')
+          status=$(curl --silent --show-error --output /tmp/stated.json --write-out '%{http_code}' --request PATCH --header "Authorization: Basic $basic" --header "Content-Type: application/json" --data "$body" "$address")
           if [ "$status" != "200" ]; then
-            echo "::error::registry.diverge.network would not state $DIGEST as built for Diverge $DIVERGE ($status): $(cat /tmp/stated.json)"
+            echo "::error::registry.diverge.network would not state $DIGEST as built for Diverge $DIVERGE from $GITHUB_REPOSITORY at $GITHUB_SHA ($status): $(cat /tmp/stated.json)"
             exit 1
           fi
-          echo "Stated as built for Diverge $(jq --raw-output .diverge_version /tmp/stated.json)"
+          echo "Stated as built for Diverge $(jq --raw-output .diverge_version /tmp/stated.json), from $(jq --raw-output '.github_source.repository + " at " + .github_source.commit' /tmp/stated.json)"
           {
             echo
-            echo "Built for **Diverge $DIVERGE**, as the registry now states of it."
+            echo "Built for **Diverge $DIVERGE**, from [\`$GITHUB_REPOSITORY\` at \`${GITHUB_SHA:0:7}\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$GITHUB_SHA), as the registry now states of it."
           } >> "$GITHUB_STEP_SUMMARY"
