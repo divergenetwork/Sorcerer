@@ -2450,7 +2450,7 @@ dependencies = [
 
 [[package]]
 name = "sorcerer"
-version = "1.0.4"
+version = "1.0.5"
 dependencies = [
  "axum",
  "diverge-sdk",

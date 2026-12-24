@@ -3,7 +3,7 @@
 [package]
 name = "sorcerer"
 publish = false
-version = "1.0.4"
+version = "1.0.5"
 edition = "2024"
 authors = ["Ronald Lewis Riggles III"]
 license = "MIT"
