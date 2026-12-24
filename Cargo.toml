@@ -3,7 +3,7 @@
 [package]
 name = "sorcerer"
 publish = false
-version = "1.0.5"
+version = "1.0.6"
 edition = "2024"
 authors = ["Objective Artificial Intelligence, Inc."]
 license = "MIT"
@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 # The container's contract with the proxy beside it.
-diverge-sdk = { version = "1.1.1" }
+diverge-sdk = { version = "1.1.2" }
 # The program's door: `/register`, and the MCP server at `/mcp`.
 axum = { version = "0.8.9" }
 rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
