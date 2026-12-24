@@ -5,7 +5,7 @@ name = "sorcerer"
 publish = false
 version = "1.0.5"
 edition = "2024"
-authors = ["Ronald Lewis Riggles III"]
+authors = ["Objective Artificial Intelligence, Inc."]
 license = "MIT"
 repository = "https://github.com/divergenetwork/Sorcerer"
 
