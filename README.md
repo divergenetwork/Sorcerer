@@ -7,30 +7,29 @@ runs Python with, to use its other tools from a program.
 | | |
 |---|---|
 | **Image** | [`registry.diverge.network/diverge/sorcerer`](https://diverge.network/registry/diverge/sorcerer) |
-| **Folder** | [`Sorcerer`](Sorcerer) |
-| **Document** | [`Sorcerer/.diverge/DIVERGE.md`](Sorcerer/.diverge/DIVERGE.md) |
+| **Document** | [`.diverge/DIVERGE.md`](.diverge/DIVERGE.md) |
 
 An agent writes a script and the tool runs it. The script uses the
 agent's other tools through a library, so one script can call many of
 them, loop over them, and keep only what matters. It runs shut in: no
 network, no other process, and no file but its own.
 
-The [document](Sorcerer/.diverge/DIVERGE.md) says how to give an agent
+The [document](.diverge/DIVERGE.md) says how to give an agent
 the tool, what a script can and cannot do, and what is kept.
 
 What follows is for building and releasing the image.
 
 | folder | what is in it |
 |---|---|
-| [`Sorcerer/src`](Sorcerer/src) | the tool: the server, pip, the files, the launcher that shuts a script in |
-| [`Sorcerer/python`](Sorcerer/python) | what a script is started with, and the `sorcerer` library |
+| [`src`](src) | the tool: the server, pip, the files, the launcher that shuts a script in |
+| [`python`](python) | what a script is started with, and the `sorcerer` library |
 | [`scripts`](scripts) | the check, on Linux |
 
 ## Building and testing
 
 ```sh
 cargo test --locked
-podman build -f Sorcerer/Containerfile .
+podman build -f Containerfile .
 ```
 
 Three kinds of test run only where they are asked for:
@@ -59,7 +58,7 @@ sh scripts/linux-check.sh
 ## Releasing
 
 By hand: Actions, `release sorcerer`, Run workflow. The image's version
-is the `version` of `Sorcerer/Cargo.toml`.
+is the `version` of `Cargo.toml`.
 
 ## License
 

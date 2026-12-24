@@ -16,7 +16,7 @@ if command -v cygpath > /dev/null 2>&1; then
     export MSYS_NO_PATHCONV=1
 fi
 
-$podman build --quiet --tag localhost/sorcerer-check-image --file "$root/Sorcerer/Containerfile" "$root" > /dev/null
+$podman build --quiet --tag localhost/sorcerer-check-image --file "$root/Containerfile" "$root" > /dev/null
 exec $podman run --rm \
     --cap-add SYS_ADMIN --device /dev/fuse \
     --volume "$root/scripts:/check:ro" \

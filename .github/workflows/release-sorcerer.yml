@@ -1,7 +1,7 @@
 # Releases Sorcerer's image, `sorcerer`, to registry.diverge.network,
 # by hand: Actions, this workflow, Run workflow.
 #
-# Its version is the `version` of `Sorcerer/Cargo.toml`. It is tagged
+# Its version is the `version` of `Cargo.toml`. It is tagged
 # with that and with `latest`. What it does is `release-image.yml`.
 
 name: release sorcerer
@@ -23,4 +23,4 @@ jobs:
     uses: ./.github/workflows/release-image.yml
     with:
       image: sorcerer
-      folder: Sorcerer
+      folder: .

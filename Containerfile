@@ -4,10 +4,10 @@
 # The container proxy is NOT in this image. The provider puts it beside
 # the program at run time.
 #
-# Build from the repository's root, which is the context, since the
-# crate is a member of the workspace there:
+# Build from the repository's root, which is the context, and is the
+# crate's own folder:
 #
-#     podman build -f Sorcerer/Containerfile .
+#     podman build -f Containerfile .
 #
 # The Diverge SDK comes from crates.io, and Python from Alpine's own
 # packages, so the build needs the network and nothing else beside the
@@ -26,7 +26,8 @@ RUN apk add --no-cache build-base
 WORKDIR /build
 
 COPY Cargo.toml Cargo.lock ./
-COPY Sorcerer Sorcerer
+COPY src src
+COPY .diverge .diverge
 
 RUN cargo build --release --locked -p sorcerer
 
@@ -51,14 +52,14 @@ COPY --from=build /build/target/release/sorcerer /usr/local/bin/sorcerer
 # agent installs: a script is run with this folder on its path, before
 # the environment's own. They are root's, and a script may only read
 # them.
-COPY Sorcerer/python/run.py /usr/local/lib/sorcerer/run.py
-COPY Sorcerer/python/sorcerer /usr/local/lib/sorcerer/sorcerer
+COPY python/run.py /usr/local/lib/sorcerer/run.py
+COPY python/sorcerer /usr/local/lib/sorcerer/sorcerer
 
 # What the image says of itself: its type, its name, the schema of its
 # arguments, what it needs, and its icons, read by the registry when the
 # image is pushed. Copied from the source, the same bytes on every
 # platform.
-COPY Sorcerer/.diverge /.diverge
+COPY .diverge /.diverge
 
 # The program's own server, on the loopback: 8080, or whatever `PORT`
 # names. Nothing is exposed: the proxy is the only thing that dials

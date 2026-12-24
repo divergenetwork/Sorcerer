@@ -54,10 +54,11 @@
 # THE FOLDER AND THE IMAGE
 #
 #   An image's folder holds its `Cargo.toml` and its `Containerfile`:
-#   `Sorcerer` for Sorcerer. The build's context is the repository's
-#   root, since the crate is a member of the workspace there. Its
-#   registry repository has the same name in lowercase, since a
-#   registry repository has no capital.
+#   the repository's root, `.`, where the repository has one image and
+#   is flat, or the image's own folder where it has several. The
+#   build's context is the repository's root either way. Its registry
+#   repository has the image's name in lowercase, since a registry
+#   repository has no capital.
 #
 # HOW A MULTI-PLATFORM IMAGE IS PUT TOGETHER
 #
