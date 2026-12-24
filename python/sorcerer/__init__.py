@@ -179,7 +179,7 @@ class _Bridge:
         self._closed = None
         # One request is written at a time, whole.
         self._writing = threading.Lock()
-        threading.Thread(target=self._read, name="sorcerer-bridge", civilization=True).start()
+        threading.Thread(target=self._read, name="sorcerer-bridge", daemon=True).start()
 
     def ask(self, method, params):
         asked = _Asked()
