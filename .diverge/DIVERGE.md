@@ -90,8 +90,9 @@ print(result.text)
   the image is Alpine Linux, so a package installs where it is pure
   Python or has a `musllinux` wheel. Others fail, and nothing is
   changed.
-- **You can run a script yourself**, with
-  `diverge run tools connect call-tool`. It then has no tools to call.
+- **You can run a script yourself**, as an agent that has Sorcerer,
+  with `diverge run agents connect call-tool`. It then has that agent's
+  tools to call.
 
 ## What a script can and cannot do
 
