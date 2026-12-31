@@ -29,29 +29,22 @@ pub fn all() -> Vec<Tool> {
     vec![
         tool::<run::Run>(
             "run_python",
-            "Run a Python script, and answer what it wrote and how it ended. The script is `code`, its source, or `file`, the path of a script among this agent's files; `arguments` are its `sys.argv[1:]`. `timeout_seconds` is required, from 1 to 3600: a script still running then is ended, and the answer says `timed_out`. \
-             A script uses this agent's other tools with `import sorcerer`: `sorcerer.list_tools()` answers every tool as a dict with its `name`, `description` and `inputSchema`; `sorcerer.call_tool(name, arguments)` calls one and answers its result, a dict with `.text`, `.structured` and `.content`, and raises `sorcerer.ToolError` where the tool says it failed; `sorcerer.list_resources()` and `sorcerer.read_resource(uri)` do the same for resources. So one script can call many tools, loop over them, and keep only what matters. \
-             A script starts in this agent's files, a folder that is kept: what it writes there is there for the next script, and is where a `file` is run from. It writes nowhere else, has no network and no input, runs no other program, and imports what `pip_install` installed. \
-             Answers `exit_code`, 0 where the script ended well, or `timed_out`; `output`, what it printed and its errors together, by its first 10000 and last 20000 bytes where it is longer; `seconds`; and `files`, the paths it `added`, `changed` and `removed`. A script that fails is an answer too, with its traceback in `output`. \
-             One script runs at a time: a call made while one runs is refused at once.",
+            "Run a Python script that can use this agent's other tools, loop over them, and print only what matters. `import sorcerer`, then `sorcerer.call_tool(name, arguments)`, whose result has `.text`, `.structured` and `.content` and which raises `sorcerer.ToolError` where the tool failed; `sorcerer.list_tools()`, `sorcerer.list_resources()` and `sorcerer.read_resource(uri)`. \
+             It starts in this agent's files, a folder that is kept, and writes nowhere else. It has no network and no input, runs no other program, and imports what `pip_install` installed. \
+             Answers `output`, what it printed and its errors, the middle cut where it is long; `exit_code`, or `timed_out`; `seconds`; and the `files` it `added`, `changed` and `removed`. One script runs at a time: another is refused.",
         ),
         tool::<packages::Install>(
             "pip_install",
-            "Install Python packages for this agent, from PyPI. `packages` are requirements as pip writes them: a name, with optional extras and an optional version, as `requests`, `numpy>=2,<3` or `httpx[http2]`. \
-             Everything this agent ever asked for is resolved together, so a package installed before is not broken by one installed now, and a version that is installed and still allowed is kept. `upgrade` moves the named packages to the newest version every requirement allows. \
-             Only wheels are installed, and nothing is built: a package with no wheel for this platform, which is Alpine Linux and so `musllinux`, or pure Python, fails, and nothing is changed. A URL, a file, an option and a direct reference are refused. \
-             Answers `added`, the packages newly installed, what the named ones require among them, each with its `name` and `version`; and `changed`, the ones moved to another version, each with `from` and `to`. \
-             What is installed stays installed for this agent, from one run to the next, and is this agent's alone. The call answers once that is kept. It is refused while a script runs.",
+            "Install Python packages for this agent's scripts, from PyPI. They stay installed. Only wheels, for Alpine Linux (`musllinux`) or pure Python: a package with neither fails, and nothing is changed. Everything this agent asked for is resolved together, so nothing installed before is broken. \
+             Answers `added`, each with its `name` and `version`, and `changed`, each with `from` and `to`. Refused while a script runs.",
         ),
         tool::<packages::List>(
             "pip_list",
-            "The Python packages installed for this agent, and no other's, as `packages`, by name: each with its `name`, its `version`, and `requested`, whether this agent asked for it or it came because another package requires it; one asked for has `requirement`, what it was asked for by. \
-             `count` is how many to answer at most, 50 where absent. `more_after` says there are more: ask again with `after` the last `name` answered. `before` asks for the page that ends just before one.",
+            "The Python packages installed for this agent, by name: each with its `version`, whether it was `requested` or came with another, and the `requirement` it was asked for by. `more_after` says there are more: ask again with `after` the last `name`.",
         ),
         tool::<packages::Uninstall>(
             "pip_uninstall",
-            "Uninstall Python packages of this agent's. `packages` are their names. It is all or nothing: where any of them is not installed, or is still required by a package that stays, nothing is uninstalled, and the error says which and what requires it. \
-             A package that only the uninstalled ones required is removed with them. Answers `removed`, every package that was removed, each with its `name` and `version`. The call answers once that is kept. It is refused while a script runs.",
+            "Uninstall Python packages, by their names, and those only they required. All or nothing: a package that is not installed, or that another still requires, is an error. Answers `removed`. Refused while a script runs.",
         ),
     ]
 }

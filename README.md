@@ -12,7 +12,8 @@ runs Python with, to use its other tools from a program.
 An agent writes a script and the tool runs it. The script uses the
 agent's other tools through a library, so one script can call many of
 them, loop over them, and keep only what matters. It runs shut in: no
-network, no other process, and no file but its own.
+network, no other process, and no file but its own. It needs no privilege
+that Diverge does not give a container, and is built for Diverge 1.1.3.
 
 The [document](.diverge/DIVERGE.md) says how to give an agent
 the tool, what a script can and cannot do, and what is kept.

@@ -12,8 +12,9 @@
 //! `--schema` prints the JSON Schema of the arguments it takes, which
 //! is the `schema` of the image's `.diverge/DIVERGE.md`.
 //!
-//! `--launch` and `--confined` are not for a person: the server runs
-//! itself again with them to run a script shut in. See [`confine`].
+//! `--launch`, `--confined` and `--end` are not for a person: the server
+//! runs itself again with them to run a script shut in, and to end one.
+//! See [`confine`].
 //!
 //! # Listening first
 //!
@@ -70,6 +71,14 @@ fn main() {
             Err(why) => unconfined(&why),
         },
         #[cfg(target_os = "linux")]
+        ["--end", account] => match account.parse().map_err(|_| format!("{account} is no account")).and_then(confine::end) {
+            Ok(()) => return,
+            Err(why) => {
+                let _ = writeln!(std::io::stderr(), "{NAME}: {why}");
+                std::process::exit(1);
+            }
+        },
+        #[cfg(target_os = "linux")]
         ["--confined", order, alive] => unconfined(&confine::confined(order, alive)),
         _ => {
             let _ = writeln!(std::io::stderr(), "usage: {NAME} [--schema]");
@@ -111,9 +120,10 @@ async fn serve() {
     let mut sessions = LocalSessionManager::default();
     sessions.session_config.keep_alive = None;
     sessions.session_config.init_timeout = None;
+    // No limit on how long a request is: what reached the proxy is taken.
     let served = state.clone();
-    let mcp = StreamableHttpService::new(move || Ok(mcp::Server(served.clone())), Arc::new(sessions), StreamableHttpServerConfig::default());
-    let app = axum::Router::new().route("/register", axum::routing::post(register::register)).nest_service("/mcp", mcp).with_state(state);
+    let mcp = StreamableHttpService::new(move || Ok(mcp::Server(served.clone())), Arc::new(sessions), StreamableHttpServerConfig::default().with_max_request_body_bytes(usize::MAX));
+    let app = axum::Router::new().route("/register", axum::routing::post(register::register)).nest_service("/mcp", mcp).layer(axum::extract::DefaultBodyLimit::disable()).with_state(state);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", diverge_sdk::container_proxy::inside::port())).await.expect("the port could not be bound");
     axum::serve(listener, app).await.expect("the server stopped unexpectedly");
 }

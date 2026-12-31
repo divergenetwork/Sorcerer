@@ -18,5 +18,6 @@ cargo clippy --all-targets --locked -- -D warnings
 # the tests are told where it is.
 cargo build --locked
 export SORCERER_TEST_CONFINED=/target/debug/sorcerer
-cargo test --locked "$@"
+# One at a time: every script is of one account, and ending one ends all.
+cargo test --locked "$@" -- --test-threads=1
 echo "LINUX CHECK OK"

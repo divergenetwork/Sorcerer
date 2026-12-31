@@ -24,7 +24,7 @@ fi
 
 $podman build --quiet --tag sorcerer-check --file "$root/scripts/check.Containerfile" "$root/scripts" > /dev/null
 exec $podman run --rm \
-    --cap-add SYS_ADMIN --device /dev/fuse \
+    --pids-limit 300 \
     --volume "$root:/src:ro" \
     --volume sorcerer-check-registry:/usr/local/cargo/registry \
     --volume sorcerer-check-target:/target \

@@ -34,7 +34,7 @@ def refused(attempt):
         return True
 
 
-assert (os.getuid(), os.getpid(), os.getcwd()) == (61234, 1, "/sorcerer/files")
+assert (os.getuid(), os.getcwd()) == (61234, "/sorcerer/files")
 assert sys.prefix == "/sorcerer/env", sys.prefix
 assert refused(lambda: open("/etc/shadow").read())
 assert refused(lambda: open("/usr/local/bin/sorcerer", "rb").read(1))

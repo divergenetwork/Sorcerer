@@ -2,3 +2,4 @@
 # Containerfile, and `target` alone is gigabytes.
 **/target
 .git
+**/__pycache__

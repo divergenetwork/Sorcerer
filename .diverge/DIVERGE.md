@@ -25,6 +25,8 @@ matters, where the agent would otherwise make each call by itself.
 A script runs shut in: it has no network, sees no other process, and
 reads and writes only its own files.
 
+It has not been run against a live civilization of Diverge 1.1.3 yet.
+
 ## Before you start
 
 - **A provider whose kernel has Landlock**: Linux 5.13 or later, with
@@ -33,21 +35,23 @@ reads and writes only its own files.
 
 ## Setting it up
 
-The tool takes no arguments. Make its template, and give it to each
-agent that is to have it:
+Make a tool template, and attach it to each agent that is to have it, or
+list it in the `tools` of their agent templates:
 
-```bash
-diverge run tools templates create '{
+```json
+{
   "image": {"digest": "sha256:<this image's digest>",
             "references": [{"registry": "registry.diverge.network", "name": "diverge/sorcerer"}]},
   "extra_memory": 0,
   "extra_disk": 0,
-  "arguments": {}
-}'
-# {"created":"<tool template id>"}
-diverge run agents edit '{"agent":{"name":"<agent>"},"patch":[{"op":"add","path":"/tools/<tool template id>","value":{}}]}'
+  "arguments": {},
+  "authorizer": "admin"
+}
 ```
 
+- **`arguments`** is empty: it takes none.
+- **`authorizer`** must let it use its agent's tools: see
+  [What it is allowed to do](#what-it-is-allowed-to-do).
 - **Each agent has a Sorcerer of its own**, with its own packages and
   its own files. One template serves them all.
 - **It has 512 MiB of memory and 1 GiB of disk**, which a script, its
@@ -96,7 +100,7 @@ print(result.text)
 | a script | |
 |---|---|
 | reaches the network | no |
-| sees or signals another process | no |
+| reads or signals another process | no, though it can tell that one is there |
 | reads | Python, the installed packages, its files |
 | writes | its files, and a temporary folder that goes with the run |
 | runs another program | no: `os.system` fails |
@@ -110,9 +114,24 @@ print(result.text)
 
 ## What it is allowed to do
 
-It asks to call the tools of the agents that have it, as each of them.
-That is how a script reaches its agent's tools. It reaches no other
-agent, and nothing else of an agent's.
+What its template's `authorizer` allows. It makes one request, and gives
+a justification that names the agent:
+
+| request | what for |
+|---|---|
+| `agents/connect`, to the agent that has it | to use that agent's tools, as that agent, for a script |
+
+- **It is asked once for each script**, when the script first uses a tool,
+  and not for each call the script makes. A script that uses no tool asks
+  nothing.
+- **`"admin"` allows it**, and everything else on your civilization. A script
+  cannot make requests as Sorcerer, so this gives a script nothing more than
+  its agent's tools. To allow only this one, name an authorizer tool of yours
+  that does.
+- **With `"none"`** scripts run, and packages install, but a script reaches
+  none of its agent's tools.
+- **A refusal reaches the script**, as an error with the authorizer's message.
+  It is not asked again for that script.
 
 ## What it keeps
 
@@ -122,8 +141,8 @@ agent, and nothing else of an agent's.
 - **The agent's packages**: what it asked for, and what that resolved
   to.
 
-Both last for as long as the agent has the tool. Take the tool from
-the agent, or delete the agent, and they are gone.
+Both stay when the tool is detached from the agent, and are gone when the
+tool or the agent is deleted.
 
 - **A run cut off because the container was stopped is not saved.**
 - **A new release of this image fetches packages again**, at the
@@ -137,6 +156,7 @@ the agent, or delete the agent, and they are gone.
 | "a script has been running for … seconds, and one runs at a time" | Another script of this agent's is running | Ask again when it has ended |
 | `pip_install` fails, naming a package with no wheel | The package has no `musllinux` wheel and is not pure Python | It cannot be installed here |
 | `files_not_kept` in a run's answer | The files passed a limit above | Have the script write less, or delete files |
+| "Sorcerer is not authorized to use this agent's tools" | The template's `authorizer` refused | Make the template with one that allows `agents/connect` |
 | A script is killed part way | It ran out of memory | Make the template with more `extra_memory` |
 
 Source: [github.com/divergenetwork/Sorcerer](https://github.com/divergenetwork/Sorcerer).

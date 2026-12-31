@@ -26,7 +26,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use diverge_sdk::container_proxy::inside::Client;
-use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard};
+use tokio::sync::{MappedMutexGuard, Mutex, MutexGuard, watch};
 
 use crate::civilization::Civilization;
 use crate::files::{self, Known};
@@ -53,7 +53,7 @@ pub struct State {
     /// until they are restored. Rule 4.
     files: Mutex<Option<Known>>,
     /// Since when a script is running, where one is: rule 5.
-    running: std::sync::Mutex<Option<Instant>>,
+    running: watch::Sender<Option<Instant>>,
 }
 
 /// A script, running: rule 5. Let go, none is.
@@ -61,9 +61,7 @@ pub struct Running(Shared);
 
 impl Drop for Running {
     fn drop(&mut self) {
-        if let Ok(mut running) = self.0.running.lock() {
-            *running = None;
-        }
+        self.0.running.send_replace(None);
     }
 }
 
@@ -109,7 +107,7 @@ impl State {
     /// Why nothing may begin now, where a script is running: rule 5.
     /// `what` is what was asked for.
     pub fn idle(&self, what: &str) -> Result<(), String> {
-        match self.running.lock().ok().and_then(|running| *running) {
+        match *self.running.borrow() {
             Some(since) => Err(format!("a script has been running for {} seconds, and {what} while one runs: ask again when it has ended. Nothing waits for a script, since a script may itself be what asks", since.elapsed().as_secs())),
             None => Ok(()),
         }
@@ -117,11 +115,15 @@ impl State {
 
     /// Begin a script, where none is running: rule 5.
     pub fn running(self: &Arc<Self>) -> Result<Running, String> {
-        let mut running = self.running.lock().map_err(|_| "this tool's state is lost".to_string())?;
-        if let Some(since) = *running {
+        let mut since = None;
+        self.running.send_if_modified(|running| {
+            since = *running;
+            running.get_or_insert_with(Instant::now);
+            since.is_none()
+        });
+        if let Some(since) = since {
             return Err(format!("a script has been running for {} seconds, and one runs at a time: ask again when it has ended. Nothing waits for a script, since a script may itself be what asks", since.elapsed().as_secs()));
         }
-        *running = Some(Instant::now());
         Ok(Running(self.clone()))
     }
 
@@ -150,4 +152,19 @@ pub fn begin(state: &Shared) {
         // Rule 4.
         let _ = state.files().await;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_script_runs_at_a_time() {
+        let state = Shared::default();
+        assert!(state.idle("nothing").is_ok());
+        let running = state.running().expect("the first");
+        assert!(state.running().is_err() && state.idle("nothing").is_err());
+        drop(running);
+        assert!(state.idle("nothing").is_ok() && state.running().is_ok());
+    }
 }

@@ -18,7 +18,7 @@ fi
 
 $podman build --quiet --tag localhost/sorcerer-check-image --file "$root/Containerfile" "$root" > /dev/null
 exec $podman run --rm \
-    --cap-add SYS_ADMIN --device /dev/fuse \
+    --pids-limit 300 \
     --volume "$root/scripts:/check:ro" \
     --entrypoint /bin/sh \
     localhost/sorcerer-check-image /check/image-check-inside.sh

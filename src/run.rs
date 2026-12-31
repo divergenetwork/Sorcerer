@@ -61,11 +61,6 @@ const LISTED: usize = 200;
 /// How large a file a script may make, in bytes.
 const LARGEST_FILE: u64 = 256 * 1024 * 1024;
 
-/// How long what reads a script's pipes is waited for once the script
-/// has ended. Shut in, nothing of a script is left to hold them, and
-/// they are at their end already.
-const DRAINED: Duration = Duration::from_secs(5);
-
 /// `run_python`'s parameters.
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -240,6 +235,22 @@ fn end(script: &mut tokio::process::Child) {
     let _ = script.start_kill();
 }
 
+/// End whatever is left of a script whose launcher was itself killed, and
+/// so did not. Of every other nothing is left.
+async fn rest_ended(paths: &Paths, ended: &std::process::ExitStatus) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if let (None, Some((user, _))) = (ended.code(), paths.account) {
+        let unended = |why: String| format!("what the script left running could not be ended: {why}");
+        let told = tokio::process::Command::new(&paths.launcher).arg("--end").arg(user.to_string()).output().await.map_err(|error| unended(error.to_string()))?;
+        if !told.status.success() {
+            return Err(unended(String::from_utf8_lossy(&told.stderr).trim().to_string()));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = (paths, ended);
+    Ok(())
+}
+
 /// What the scripts' account left in the folder every process may
 /// write in, removed: what is there is memory, and is not to outlive
 /// the run.
@@ -287,6 +298,7 @@ pub async fn run<A: Answers>(paths: &Paths, answers: Arc<A>, parameters: &Run, h
     // Rule 8: the script is waited for by a task of its own, which a
     // caller that goes away tells to end it.
     let (stay, gone) = oneshot::channel::<()>();
+    let paths = paths.clone();
     let waited = tokio::spawn(async move {
         let began = Instant::now();
         // Rule 4.
@@ -296,19 +308,17 @@ pub async fn run<A: Answers>(paths: &Paths, answers: Arc<A>, parameters: &Run, h
                 bridge::serve(answers, asks, answered).await;
             }
         });
-        let output = Arc::new(std::sync::Mutex::new(Output::default()));
-        let kept = output.clone();
         let read = tokio::spawn(async move {
-            let Some(mut written) = written.take() else { return };
+            let mut output = Output::default();
+            let Some(mut written) = written.take() else { return output };
             let mut piece = vec![0; 64 * 1024];
             while let Ok(read) = written.read(&mut piece).await {
                 if read == 0 {
                     break;
                 }
-                if let Ok(mut kept) = kept.lock() {
-                    kept.take(&piece[..read]);
-                }
+                output.take(&piece[..read]);
             }
+            output
         });
         // Rule 2, and rule 8.
         let ended = tokio::select! {
@@ -324,17 +334,16 @@ pub async fn run<A: Answers>(paths: &Paths, answers: Arc<A>, parameters: &Run, h
             }
         };
         let seconds = began.elapsed().as_secs_f64();
+        let ended = ended.map_err(|error| format!("the script could not be waited for: {error}"))?;
+        rest_ended(&paths, &ended).await?;
         // Its pipes are at their end, since nothing of it is left.
-        let (read_abort, served_abort) = (read.abort_handle(), served.abort_handle());
-        if tokio::time::timeout(DRAINED, async { (read.await, served.await) }).await.is_err() {
-            read_abort.abort();
-            served_abort.abort();
-        }
+        let output = read.await.unwrap_or_default();
+        let _ = served.await;
         swept(account).await;
         let _ = tokio::fs::remove_dir_all(&folder).await;
         drop(held);
-        let (output, cut) = output.lock().map(|output| output.said()).unwrap_or_default();
-        let code = ended.map_err(|error| format!("the script could not be waited for: {error}"))?.code();
+        let (output, cut) = output.said();
+        let code = ended.code();
         // A launcher that could not shut the script in did not run it.
         if code == Some(crate::UNCONFINED) && output.contains("the script was not run, because it could not be confined") {
             return Err(output.trim().to_string());
@@ -589,7 +598,7 @@ mod tests {
                          def double(number):\n\
                          \x20   return number * 2\n\
                          if __name__ == '__main__':\n\
-                         \x20   assert os.getuid() == 61234 and os.getpid() == 1\n\
+                         \x20   assert os.getuid() == 61234\n\
                          \x20   assert refused(lambda: socket.create_connection(('127.0.0.1', 5432), 2))\n\
                          \x20   assert refused(lambda: open('/etc/shadow').read())\n\
                          \x20   assert refused(lambda: open('/proc/1/environ').read())\n\

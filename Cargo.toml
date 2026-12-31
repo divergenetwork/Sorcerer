@@ -3,7 +3,7 @@
 [package]
 name = "sorcerer"
 publish = false
-version = "1.0.6"
+version = "1.0.7"
 edition = "2024"
 authors = ["Objective Artificial Intelligence, Inc."]
 license = "MIT"
@@ -15,7 +15,7 @@ path = "src/main.rs"
 
 [dependencies]
 # The container's contract with the proxy beside it.
-diverge-sdk = { version = "1.1.2" }
+diverge-sdk = { version = "1.1.3" }
 # The program's door: `/register`, and the MCP server at `/mcp`.
 axum = { version = "0.8.9" }
 rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-streamable-http-server"] }
@@ -43,7 +43,7 @@ libc = { version = "0.2.191" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # What confines a script, each a safe face on the kernel's own: the
-# namespaces, the account and the limits; Landlock; seccomp.
-nix = { version = "0.31.4", default-features = false, features = ["fs", "process", "resource", "sched", "signal", "user"] }
+# account and the limits; Landlock; seccomp.
+nix = { version = "0.31.4", default-features = false, features = ["fs", "process", "resource", "signal", "user"] }
 landlock = { version = "0.4.8" }
 seccompiler = { version = "0.5.0" }

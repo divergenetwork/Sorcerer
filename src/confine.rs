@@ -12,8 +12,8 @@
 //! with the script's three pipes as its own. Two steps follow, each a
 //! process of its own with one thread:
 //!
-//! 1. **The launcher** makes new namespaces, runs the next step in
-//!    them, and waits for it: [`launch`].
+//! 1. **The launcher** runs the next step, waits for it, and ends
+//!    everything of the script: [`launch`].
 //! 2. **The confined** step puts on every other layer and becomes the
 //!    script's Python: [`confined`].
 //!
@@ -22,11 +22,14 @@
 //! 1. **Every layer is put on, or the script is not run.** A layer
 //!    that cannot be put on ends the launcher, with why, before any of
 //!    the script is run.
-//! 2. **No network.** A new network namespace has no way out and no
-//!    loopback of the container's: the proxy is not there.
-//! 3. **No other process.** In a new process namespace the script sees
-//!    and signals nothing but what it started, and when its first
-//!    process ends, by itself or killed, the kernel ends every other.
+//! 2. **No network.** seccomp refuses every socket but a Unix one, and
+//!    no other descriptor is open: the proxy cannot be reached. Where
+//!    the kernel can, Landlock refuses every port besides, from Linux
+//!    6.7 for TCP: a second wall, and not one that is required.
+//! 3. **No other process.** It runs as an account nothing else runs as,
+//!    so it signals nothing but what it started, and it reads of no
+//!    process. That another is there it can tell. When its first process
+//!    ends, by itself or killed, the launcher ends every other.
 //! 4. **No capability.** It runs as the image's `script`, an account
 //!    with nothing, and cannot become another.
 //! 5. **Only the files it is given.** Landlock lets it read what the
@@ -34,11 +37,16 @@
 //!    it names to write, and nothing else in the container.
 //! 6. **Only the kernel it needs.** seccomp refuses what makes a
 //!    namespace or a mount, what reads another process, what loads a
-//!    program into the kernel, and every socket but a Unix one.
+//!    program into the kernel, and what keeps memory or messages that
+//!    outlive every process.
 //! 7. **It ends when the launcher is told to end it**, or when the
 //!    launcher is gone, and the launcher ends only once every process
 //!    of the script has: [`launch`]'s caller then knows nothing of the
-//!    script is left running.
+//!    script is left running. Where the launcher is itself killed, the
+//!    script's first process ends with it, and [`end`] ends the rest.
+//!
+//! None of it needs a capability that a container is not given: there is
+//! no namespace here, since making one needs `CAP_SYS_ADMIN`.
 //!
 //! What is not closed: the time the processor takes, which a script
 //! can measure; and a Unix socket somewhere in the container that
@@ -74,7 +82,7 @@ pub struct Order {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::{confined, launch};
+pub use linux::{confined, end, launch};
 
 #[cfg(target_os = "linux")]
 mod linux {
@@ -82,16 +90,17 @@ mod linux {
     use std::io::Read as _;
     use std::os::fd::AsRawFd as _;
     use std::os::unix::fs::OpenOptionsExt as _;
-    use std::os::unix::process::{CommandExt as _, ExitStatusExt as _};
+    use std::os::unix::process::CommandExt as _;
     use std::path::Path;
     use std::process::Command;
 
-    use landlock::{ABI, Access as _, AccessFs, BitFlags, RulesetAttr as _, RulesetCreatedAttr as _, RulesetStatus, Scope, path_beneath_rules};
+    use landlock::{ABI, Access as _, AccessFs, AccessNet, BitFlags, RulesetAttr as _, RulesetCreatedAttr as _, RulesetStatus, Scope, path_beneath_rules};
     use nix::fcntl::{FcntlArg, FdFlag, fcntl};
-    use nix::sched::{CloneFlags, unshare};
-    use nix::sys::prctl::{set_no_new_privs, set_pdeathsig};
+    use nix::errno::Errno;
+    use nix::sys::prctl::{set_child_subreaper, set_no_new_privs, set_pdeathsig};
     use nix::sys::resource::{Resource, setrlimit};
     use nix::sys::signal::{SigSet, Signal, kill};
+    use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
     use nix::unistd::{Gid, Pid, Uid, setgroups, setresgid, setresuid, setsid};
     use seccompiler::{BpfProgram, SeccompAction, SeccompCmpArgLen, SeccompCmpOp, SeccompCondition, SeccompFilter, SeccompRule, TargetArch, sock_filter};
 
@@ -104,6 +113,9 @@ mod linux {
     /// How many descriptors a script may have open.
     const OPEN: u64 = 4096;
 
+    /// An account that nothing runs as.
+    const NOBODY: u32 = 61235;
+
     /// Why a step failed, with what it was doing.
     fn failed(what: &str) -> impl Fn(nix::errno::Errno) -> String + '_ {
         move |error| format!("{what}: {error}")
@@ -114,16 +126,71 @@ mod linux {
         serde_json::from_str(order).map_err(|error| format!("the order could not be read: {error}"))
     }
 
-    /// The launcher: rules 1, 2, 3 and 7. The answer is the script's
+    /// Kill every process of the account `user`, whatever it did to be
+    /// apart. The rules:
+    ///
+    /// 1. **All of them at once.** The kernel is told to signal every
+    ///    process the asker may, and while it does none can start another
+    ///    unseen.
+    /// 2. **Only them.** The asker may signal the account's and no other,
+    ///    because for that moment it acts as the account, and is itself of
+    ///    one that nothing runs as.
+    /// 3. **None can signal back.** What it is of, and what it was, are not
+    ///    the account.
+    fn killed(user: u32) -> Result<(), String> {
+        if user == 0 || user == NOBODY {
+            return Err("a script is not run as root".to_string());
+        }
+        let root = Uid::from_raw(0);
+        // Rules 2 and 3.
+        setresuid(Uid::from_raw(NOBODY), Uid::from_raw(user), root).map_err(failed("the script's account could not be acted as"))?;
+        // Rule 1.
+        let told = match kill(Pid::from_raw(-1), Signal::SIGKILL) {
+            // There was none.
+            Ok(()) | Err(Errno::ESRCH | Errno::EPERM) => Ok(()),
+            Err(error) => Err(format!("the script's processes could not be ended: {error}")),
+        };
+        setresuid(root, root, root).map_err(failed("the script's account could not be left"))?;
+        told
+    }
+
+    /// Whether a process of the account `user` is running still.
+    fn running(user: u32) -> Result<bool, String> {
+        let unread = |error: std::io::Error| format!("the processes could not be listed: {error}");
+        for process in std::fs::read_dir("/proc").map_err(unread)?.flatten() {
+            if !process.file_name().to_string_lossy().bytes().all(|byte| byte.is_ascii_digit()) {
+                continue;
+            }
+            // One that is gone since is not running.
+            let Ok(status) = std::fs::read_to_string(process.path().join("status")) else { continue };
+            let stated = |name: &str| status.lines().find_map(|line| line.strip_prefix(name)).and_then(|rest| rest.split_whitespace().next());
+            if stated("Uid:") == Some(user.to_string().as_str()) && !matches!(stated("State:"), Some("Z" | "X")) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// End every process of the account `user`, and wait until none is
+    /// left: rule 7, where the launcher that should have is gone.
+    pub fn end(user: u32) -> Result<(), String> {
+        killed(user)?;
+        while running(user)? {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Ok(())
+    }
+
+    /// The launcher: rules 1, 3 and 7. The answer is the script's
     /// exit code; of a script that a signal ended, 128 and the
     /// signal's number, as a shell says it.
     ///
     /// It holds one end of a pipe for as long as it lives, and the
     /// confined step reads the other to know that it still does.
     pub fn launch(order: &str) -> Result<i32, String> {
-        read(order)?;
+        let account = read(order)?.account.0;
         // Nothing is open but the script's three pipes: a descriptor
-        // from outside the new network namespace would be a way out.
+        // more would be a way out.
         let own = std::fs::read_dir("/proc/self/fd").map_err(|error| format!("the open descriptors could not be listed: {error}"))?;
         for descriptor in own.flatten() {
             let number: i32 = descriptor.file_name().to_string_lossy().parse().unwrap_or(-1);
@@ -133,6 +200,11 @@ mod linux {
                 return Err(format!("the descriptor {number} is open, and a script is given three"));
             }
         }
+        // Rule 7: nothing of a script before this one is there.
+        end(account)?;
+        // What the script leaves without a parent is this process's, to
+        // be waited for.
+        set_child_subreaper(true).map_err(failed("the script's processes could not be answered for"))?;
         // Rule 7: the two signals are waited for, and not delivered.
         let mut waited = SigSet::empty();
         waited.add(Signal::SIGTERM);
@@ -142,32 +214,39 @@ mod linux {
         // reading end, and this process alone has the writing end.
         let (alive, living) = std::io::pipe().map_err(|error| format!("a pipe could not be made: {error}"))?;
         fcntl(&alive, FcntlArg::F_SETFD(FdFlag::empty())).map_err(failed("the pipe could not be passed on"))?;
-        // Rules 2 and 3. What is run next is the first process of the
-        // new process namespace.
-        unshare(CloneFlags::CLONE_NEWPID | CloneFlags::CLONE_NEWNET | CloneFlags::CLONE_NEWIPC | CloneFlags::CLONE_NEWUTS).map_err(failed("new namespaces could not be made"))?;
         let program = std::env::current_exe().map_err(|error| format!("the launcher could not find itself: {error}"))?;
-        let mut script = Command::new(program).arg("--confined").arg(order).arg(alive.as_raw_fd().to_string()).spawn().map_err(|error| format!("the confined step could not be run: {error}"))?;
+        let script = Command::new(program).arg("--confined").arg(order).arg(alive.as_raw_fd().to_string()).spawn().map_err(|error| format!("the confined step could not be run: {error}"))?;
+        let script = Pid::from_raw(script.id() as i32);
         drop(alive);
-        let ended = loop {
-            match waited.wait().map_err(failed("the signals could not be waited for"))? {
-                // Rule 7: told to end it. Its first process is killed,
-                // and the kernel ends the rest with it.
-                Signal::SIGTERM => {
-                    let _ = kill(Pid::from_raw(script.id() as i32), Signal::SIGKILL);
-                }
-                _ => {
-                    if let Some(ended) = script.try_wait().map_err(|error| format!("the script could not be waited for: {error}"))? {
-                        break ended;
-                    }
+        let mut ended = None;
+        while ended.is_none() {
+            // Rule 7: told to end it. It may not be the account's yet, so
+            // it is named.
+            if waited.wait().map_err(failed("the signals could not be waited for"))? == Signal::SIGTERM {
+                let _ = kill(script, Signal::SIGKILL);
+            }
+            // Whatever ended, the script's first process or one it left.
+            loop {
+                match waitpid(None, Some(WaitPidFlag::WNOHANG)) {
+                    Ok(WaitStatus::Exited(process, code)) if process == script => ended = Some(code),
+                    Ok(WaitStatus::Signaled(process, signal, _)) if process == script => ended = Some(128 + signal as i32),
+                    Ok(WaitStatus::StillAlive) | Err(Errno::ECHILD) => break,
+                    Ok(_) | Err(Errno::EINTR) => {}
+                    Err(error) => return Err(format!("the script could not be waited for: {error}")),
                 }
             }
-        };
+        }
+        // Rule 3: every other goes with it, and is waited for.
+        killed(account)?;
+        loop {
+            match waitpid(None, None) {
+                Err(Errno::ECHILD) => break,
+                Ok(_) | Err(Errno::EINTR) => {}
+                Err(error) => return Err(format!("the script's processes could not be waited for: {error}")),
+            }
+        }
         drop(living);
-        Ok(match (ended.code(), ended.signal()) {
-            (Some(code), _) => code,
-            (None, Some(signal)) => 128 + signal,
-            (None, None) => 1,
-        })
+        Ok(ended.unwrap_or(1))
     }
 
     /// Rule 5.
@@ -186,6 +265,9 @@ mod linux {
         let writing: BitFlags<AccessFs> = AccessFs::from_all(abi) & !(AccessFs::Execute | AccessFs::MakeChar | AccessFs::MakeBlock | AccessFs::IoctlDev);
         let status = landlock::Ruleset::default()
             .handle_access(AccessFs::from_all(abi))
+            .map_err(failed)?
+            // Rule 2, where the kernel can: no port is given.
+            .handle_access(AccessNet::from_all(abi))
             .map_err(failed)?
             .scope(Scope::from_all(abi))
             .map_err(failed)?
@@ -223,9 +305,8 @@ mod linux {
     /// Rule 6: the filters, each put on after the one before it.
     fn filters() -> Result<Vec<BpfProgram>, String> {
         let architecture: TargetArch = std::env::consts::ARCH.try_into().map_err(|error| format!("seccomp is not known for this processor: {error}"))?;
-        // What is refused outright. Each is what podman's own profile
-        // lets a container have because it has `CAP_SYS_ADMIN`, or what
-        // reaches another process, the kernel's keys or its tracing.
+        // What is refused outright: what makes a namespace or a mount,
+        // what reaches another process, the kernel's keys or its tracing.
         let mut refused: Vec<i64> = vec![
             libc::SYS_unshare,
             libc::SYS_setns,
@@ -274,6 +355,16 @@ mod linux {
             libc::SYS_swapoff,
             libc::SYS_reboot,
             libc::SYS_acct,
+            // What would outlive the script, or be another's to find.
+            libc::SYS_shmget,
+            libc::SYS_shmat,
+            libc::SYS_shmctl,
+            libc::SYS_msgget,
+            libc::SYS_msgctl,
+            libc::SYS_semget,
+            libc::SYS_semctl,
+            libc::SYS_mq_open,
+            libc::SYS_mq_unlink,
             // `statmount`, `listmount` and `open_tree_attr`, which have
             // one number on every processor and no name here yet.
             457,
@@ -295,7 +386,7 @@ mod linux {
         // `clone3` hides its flags from a filter, so there is none: a
         // caller told so falls back to `clone`.
         filters.push(refusing(BTreeMap::from([(libc::SYS_clone3, Vec::new())]), libc::ENOSYS, architecture)?);
-        // Rule 2, again: no socket but a Unix one.
+        // Rule 2: no socket but a Unix one.
         let other = || when(0, SeccompCmpArgLen::Dword, SeccompCmpOp::Ne, libc::AF_UNIX as u64);
         filters.push(refusing(BTreeMap::from([(libc::SYS_socket, vec![other()?]), (libc::SYS_socketpair, vec![other()?])]), libc::EAFNOSUPPORT, architecture)?);
         // The filters above name system calls by their numbers, and on
@@ -439,13 +530,18 @@ def refused(what, attempt, *errors):
         raise AssertionError("%s failed, but with %r" % (what, error))
     raise AssertionError("%s was not refused" % what)
 
-# Who it is: the account, with no group but its own, and the first
-# process of a namespace with no other in it.
+# Who it is: the account, with no group but its own.
 assert (os.getuid(), os.geteuid(), os.getgid(), os.getegid()) == (61234,) * 4, (os.getuid(), os.getgid())
 assert os.getgroups() == [], os.getgroups()
-assert os.getpid() == 1, os.getpid()
 refused("becoming root", lambda: os.setuid(0))
-refused("signalling a process that is not its", lambda: os.kill(4000000, 0), ProcessLookupError)
+for process in (1, os.getppid()):
+    for sent in (0, signal.SIGKILL):
+        refused("signalling the process %d" % process, lambda: os.kill(process, sent))
+# Every process it may: none is there but itself, and the launcher lives.
+try:
+    os.kill(-1, signal.SIGKILL)
+except ProcessLookupError:
+    pass
 
 # What it may not read: the container's own files, the processes, and
 # this tool's program.
@@ -496,6 +592,8 @@ call("a user namespace", libc.unshare, 0x10000000)
 call("a mount namespace", libc.unshare, 0x00020000)
 call("a mount", libc.mount, b"none", b"/tmp", b"tmpfs", 0, None)
 call("tracing", libc.ptrace, 0, 0, 0, 0)
+call("shared memory that stays", libc.shmget, 0, 4096, 0o1600)
+call("messages that stay", libc.msgget, 0, 0o1600)
 call("leaving the launcher", libc.prctl, 1, 0, 0, 0, 0)
 if hasattr(os, "unshare"):
     refused("a user namespace", lambda: os.unshare(os.CLONE_NEWUSER))
@@ -570,7 +668,8 @@ time.sleep(600)
     #[test]
     fn nothing_of_a_script_outlives_it() {
         let Ok(launcher) = std::env::var("SORCERER_TEST_CONFINED") else { return };
-        // Told to end, and killed: either way every process of the script is gone.
+        // Told to end, and killed: either way every process of the script
+        // is gone, of a killed one once the rest is ended.
         for told in [true, false] {
             let (home, order) = order(&launcher, LEFT);
             let mut script = Command::new(&launcher).arg("--launch").arg(serde_json::to_string(&order).expect("JSON")).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().expect("the launcher runs");
@@ -584,9 +683,13 @@ time.sleep(600)
                 false => script.kill().expect("killed"),
             }
             let ended = script.wait().expect("ended");
+            if !told {
+                assert!(Command::new(&launcher).arg("--end").arg(ACCOUNT.0.to_string()).status().expect("run").success());
+            }
             // Told, it says its script was killed; killed, it says nothing.
             assert_eq!(ended.code(), told.then_some(128 + 9), "{ended:?}");
             assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+            assert!(!std::fs::read_dir("/proc").expect("listed").flatten().any(|process| std::fs::read_to_string(process.path().join("status")).is_ok_and(|status| status.contains(&format!("Uid:\t{}", ACCOUNT.0)) && !status.contains("State:\tZ"))), "told: {told}");
             // Its output is closed: nothing of it holds the pipe.
             let mut rest = String::new();
             said.read_to_string(&mut rest).expect("read");
@@ -594,5 +697,39 @@ time.sleep(600)
             assert!(!home.join("files").join("late.txt").exists(), "a process of the script outlived it (told: {told})");
             std::fs::remove_dir_all(&home).expect("removed");
         }
+    }
+
+    /// A script that starts processes as fast as it can, each apart from
+    /// the one before it, and tries to kill whatever waits for it.
+    const MANY: &str = r#"
+import os, signal, time
+print("started", flush=True)
+until = time.time() + 20
+while time.time() < until:
+    try:
+        os.kill(os.getppid(), signal.SIGKILL)
+    except OSError:
+        pass
+    try:
+        if os.fork() == 0:
+            os.setsid()
+    except OSError:
+        time.sleep(0.001)
+"#;
+
+    /// Run in a container that may have few processes, as the check's is:
+    /// one that may have many is one this fills.
+    #[test]
+    fn a_script_that_starts_processes_without_end_is_ended() {
+        let Ok(launcher) = std::env::var("SORCERER_TEST_CONFINED") else { return };
+        let (home, order) = order(&launcher, MANY);
+        let mut script = Command::new(&launcher).arg("--launch").arg(serde_json::to_string(&order).expect("JSON")).stdin(Stdio::null()).stdout(Stdio::piped()).spawn().expect("the launcher runs");
+        let mut said = BufReader::new(script.stdout.take().expect("its output"));
+        said.read_line(&mut String::new()).expect("read");
+        std::thread::sleep(Duration::from_secs(1));
+        nix::sys::signal::kill(nix::unistd::Pid::from_raw(script.id() as i32), nix::sys::signal::Signal::SIGTERM).expect("told");
+        script.wait().expect("ended");
+        said.read_to_string(&mut String::new()).expect("its output is closed");
+        std::fs::remove_dir_all(&home).expect("removed");
     }
 }
